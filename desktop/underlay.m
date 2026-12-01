@@ -56,12 +56,6 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
         NSArray<NSDictionary *> *panes = update[@"panes"];
         NSArray<NSDictionary *> *regions = update[@"regions"];
         PilotUnderlay *layer = objc_getAssociatedObject(root, &association);
-        if ([update[@"keepBackdrop"] boolValue]) {
-            for (PilotClipView *clip in layer.clips.allValues) [clip removeFromSuperview];
-            [layer.clips removeAllObjects];
-            [layer.regions removeAllObjects];
-            return JsBoolean(env, YES);
-        }
         if (!panes.count) {
             [layer removeFromSuperview];
             objc_setAssociatedObject(root, &association, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

@@ -26,6 +26,13 @@ app="$scratch/stage/$(basename "$target")"
 cp -cR "$stock" "$app"
 res="$app/Contents/Resources"
 node "$asar_root/bin/asar.js" extract "$res/app.asar" "$scratch/app"
+embedded="$scratch/app/dsh/node_modules/@local"
+mkdir -p "$embedded/dsh-liquid-glass"
+cp -R "$plugin"/{package.json,cordis.patch.yml,lib,src,THIRD-PARTY-NOTICES.txt,README.md} "$embedded/dsh-liquid-glass/"
+if [[ -n "$theme" ]]; then
+  mkdir "$embedded/hatch-dsh-theme-cyrene-reverie"
+  cp -R "$theme"/{package.json,cordis.patch.yml,lib,assets,locale,icon.svg} "$embedded/hatch-dsh-theme-cyrene-reverie/"
+fi
 node "$desktop/patch-pilot.mjs" "$scratch/app"
 xcrun clang -fobjc-arc -O2 -bundle -undefined dynamic_lookup -mmacosx-version-min=26.0 \
   -framework AppKit -framework QuartzCore -I"$node_headers" "$desktop/underlay.m" -o "$scratch/app/pilot/underlay.node"
@@ -36,12 +43,6 @@ plist="$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier local.dsh.liquid-glass-pilot' "$plist"
 /usr/libexec/PlistBuddy -c 'Delete :CFBundleURLTypes' "$plist" 2>/dev/null || true
 rm -f "$res/app-update.yml"
-mkdir "$res/liquid-glass-plugin"
-cp -R "$plugin"/{package.json,cordis.patch.yml,lib,src,THIRD-PARTY-NOTICES.txt,README.md} "$res/liquid-glass-plugin/"
-if [[ -n "$theme" ]]; then
-  mkdir "$res/pilot-theme"
-  cp -R "$theme"/{package.json,cordis.patch.yml,lib,assets,locale,icon.svg} "$res/pilot-theme/"
-fi
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 mv "$app" "$target"

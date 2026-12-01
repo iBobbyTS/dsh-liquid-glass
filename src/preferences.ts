@@ -1,5 +1,6 @@
 export type Material = 'clear' | 'regular';
 export const materialKey = 'dsh-liquid-glass-material-v1';
+export const enabledKey = 'dsh-liquid-glass-enabled-v1';
 
 export function readMaterial(storage: Pick<Storage, 'getItem'>): Material {
   const stored = storage.getItem(materialKey);

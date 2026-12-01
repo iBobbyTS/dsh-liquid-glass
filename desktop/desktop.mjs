@@ -2,15 +2,16 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { initializeFixture } from './fixture.mjs';
 
 const require = createRequire(import.meta.url);
-const state = process.env.DSH_GLASS_PILOT_STATE || join(app.getPath('appData'), 'DSH Liquid Glass Pilot');
-const userData = join(state, 'electron');
-mkdirSync(userData, { recursive: true, mode: 0o700 });
-app.setPath('userData', userData);
-app.setAppLogsPath(join(state, 'logs'));
-process.env.DSH_HOME = join(state, 'dsh');
+if (process.env.DSH_GLASS_PILOT_TEST === '1') {
+  const state = process.env.DSH_GLASS_PILOT_STATE || join(app.getPath('appData'), 'DSH Liquid Glass Pilot');
+  const userData = join(state, 'electron');
+  mkdirSync(userData, { recursive: true, mode: 0o700 });
+  app.setPath('userData', userData);
+  app.setAppLogsPath(join(state, 'logs'));
+  process.env.DSH_HOME = join(state, 'dsh');
+}
 
 let addon;
 try {
@@ -50,12 +51,6 @@ function clear(window) {
 
 ipcMain.handle('dsh-glass-pilot:available', (event) => Boolean(trustedWindow(event) && addon));
 ipcMain.handle('dsh-glass-pilot:focused', (event) => trustedWindow(event).isFocused());
-ipcMain.handle('dsh-glass-pilot:hide-glass', (event) => {
-  const window = trustedWindow(event);
-  if (addon && active.has(window)) {
-    addon.apply(window.getNativeWindowHandle(), '{"keepBackdrop":true}', []);
-  }
-});
 function update(event, requested, requestedPanes, geometryOnly = false) {
   const window = trustedWindow(event);
   if (!addon) return [];
@@ -83,13 +78,15 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
     images.push(png == null ? null : Buffer.from(png));
     return {id:item.id, ...geometry(item)};
   });
+  const ids = new Set();
   const regions = requested.map(item => {
     const frame = geometry(item, false);
     const clip = geometry(item.clip);
-    if (typeof item.id !== 'string' || !/^(new-session|bubble-[0-9]{1,9})$/.test(item.id)
+    if (typeof item.id !== 'string' || !/^region-[1-9][0-9]{0,8}$/.test(item.id) || ids.has(item.id)
+        || !['clear', 'regular'].includes(item.style)
         || !Number.isFinite(item.radius) || item.radius < 0) throw new Error('Invalid glass region');
-    const style = item.id.startsWith('bubble-') && item.style === 'regular' ? 'regular' : 'clear';
-    return {id:item.id, ...frame, clip, style, dark:item.dark === true, radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
+    ids.add(item.id);
+    return {id:item.id, ...frame, clip, style:item.style, dark:item.dark === true, radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
   });
   active.add(window);
   if (!addon.apply(window.getNativeWindowHandle(), JSON.stringify({panes, regions}), images)) {
@@ -128,5 +125,4 @@ app.on('browser-window-created', (_event, window) => {
   window.on('close', () => clear(window));
 });
 
-await initializeFixture(state);
 await import('../lib/main.js');

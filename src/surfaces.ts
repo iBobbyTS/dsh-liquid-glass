@@ -2,7 +2,9 @@ import {glassSurface} from './glass-surface';
 import {sidebarStart, sidebarEntry, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
 const chat = '[data-conversation-region="chat"]';
-const userBubble = `${chat} [data-message-bubble]`;
+export const nativeNewSession = 'button[class$="_newSession"][aria-label]';
+export const nativeUserBubble = '[data-message-bubble]';
+const userBubble = `${chat} ${nativeUserBubble}`;
 const thinkingHeader = `${chat} [data-variant="think"][data-expanded] > [data-open] > [data-disclosure-header]`;
 const compactionToggle = `${chat} button:has([data-compaction-disclosure])`;
 const openCompaction = `${compactionToggle}[aria-expanded="true"]`;
@@ -36,6 +38,9 @@ ${updateButton} {
   z-index: 2;
 }
 @media (hover: hover) {
+  body ${nativeNewSession}[data-dsh-native-glass]:not(:disabled, [aria-disabled="true"]):hover {
+    background-color: rgb(0 0 0 / 6%) !important;
+  }
   ${glassSurface(`body [data-slot="sidebar"] ${sidebarListRow}:hover`, {compact: true})}
   ${glassSurface(`${sidebarStart}:hover,\n${sidebarEntry}:hover,\n${sidebarControls}:hover`, {compact: true})}
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {

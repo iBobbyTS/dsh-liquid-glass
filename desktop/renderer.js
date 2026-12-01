@@ -2,20 +2,21 @@
   const bridge = window.dshGlassPilot;
   if (!bridge || document.getElementById('dsh-glass-pilot-style')) return;
   const pluginSelector = 'style[data-dsh-liquid-glass]';
-  let installed = Boolean(document.querySelector(pluginSelector));
-  const buttonSelector = 'button[class$="_newSession"][aria-label]';
-  const chatSelector = '[data-conversation-region="chat"][data-content-phase="active"]';
+  const targetAttribute = 'data-dsh-native-targets';
+  const paneSelectors = {
+    sidebar: '[class$="_frame"] > [class$="_sidebarCol"]',
+    chat: '[data-conversation-region="chat"][data-content-phase="active"]',
+  };
+  const effectAttributes = new Set([
+    'data-dsh-native-glass', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
+    'data-dsh-bubble-lens', 'data-dsh-sidebar-lens',
+  ]);
+  let targetSource = null;
+  let targets = [];
   const accessibility = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)');
   const style = document.createElement('style');
   style.id = 'dsh-glass-pilot-style';
   style.textContent = `
-    #dsh-glass-pilot-switch {
-      appearance: none; position: fixed; z-index: 500;
-      bottom: 14px; left: 14px; padding: 5px 9px; border-radius: 8px;
-      border: 1px solid #b9add453; color: #f7effa; background: #332e40;
-      font: 12px system-ui; cursor: pointer;
-    }
-    #dsh-glass-pilot-switch:focus-visible { outline: 2px solid #f8afd9; }
     body [data-dsh-native-fill] { background-color: transparent !important; }
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
     [data-dsh-native-wallpaper="chat"]::before,
@@ -28,20 +29,9 @@
       -webkit-backdrop-filter: none !important;
       backdrop-filter: none !important;
     }
-    @media (hover: hover) {
-      body ${buttonSelector}[data-dsh-native-glass]:not(:disabled, [aria-disabled="true"]):hover {
-        background-color: rgb(0 0 0 / 6%) !important;
-      }
-    }
   `;
   document.head.append(style);
-  const toggle = document.createElement('button');
-  toggle.id = 'dsh-glass-pilot-switch';
-  toggle.type = 'button';
-  toggle.title = '切换 Web 与 macOS 原生 Liquid Glass';
-  document.body.append(toggle);
 
-  let native = localStorage.getItem('dsh-glass-pilot-mode') !== 'web';
   let enabled = false;
   let focused = false;
   let focusVersion = 0;
@@ -62,17 +52,7 @@
   resize.observe(document.body);
 
   function shouldUseNative() {
-    return installed && native && focused && !accessibility.matches && document.visibilityState === 'visible';
-  }
-
-  function label() {
-    toggle.hidden = !installed || !enabled;
-    toggle.textContent = !enabled ? '玻璃：Web（原生不可用）'
-      : !native ? '玻璃：Web'
-      : accessibility.matches ? '玻璃：Web（辅助功能）'
-      : focused ? '玻璃：原生' : '玻璃：Web（失焦）';
-    toggle.disabled = !enabled;
-    toggle.setAttribute('aria-pressed', String(enabled && native));
+    return enabled && targets.length > 0 && focused && !accessibility.matches && document.visibilityState === 'visible';
   }
 
   function afterPaint() {
@@ -108,7 +88,6 @@
   function focusChanged(value) {
     ++focusVersion;
     focused = value;
-    label();
     presentationChanged();
   }
 
@@ -116,7 +95,7 @@
     if (!frame) frame = requestAnimationFrame(update);
   }
 
-  function visibleFrame(element, id, bubbleGlass) {
+  function visibleFrame(element, id, pane, material) {
     const rect = element.getBoundingClientRect();
     if (rect.width < 8 || rect.height < 8) return;
     const css = getComputedStyle(element);
@@ -138,7 +117,7 @@
         top = Math.max(top, start);
         bottom = Math.min(bottom, start + parent.clientHeight);
       }
-      if (id !== 'new-session' && parent.hasAttribute('data-conversation-scroll')) {
+      if (pane === 'chat' && parent.hasAttribute('data-conversation-scroll')) {
         const seat = parent.querySelector('[data-composer-seat]');
         if (seat) {
           // The next 36 CSS pixels are the host's translucent composer fade.
@@ -149,7 +128,7 @@
     const visibleLeft = Math.max(left, rect.left), visibleRight = Math.min(right, rect.right);
     const visibleTop = Math.max(top, rect.top), visibleBottom = Math.min(bottom, rect.bottom);
     if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return;
-    if (id === 'new-session') {
+    if (pane === 'sidebar') {
       const middle = document.elementFromPoint((visibleLeft + visibleRight) / 2, (visibleTop + visibleBottom) / 2);
       if (!middle || !element.contains(middle)) return;
     }
@@ -158,7 +137,7 @@
       clip: {x: left, y: top, w: right - left, h: bottom - top},
       radius: parseFloat(css.borderTopLeftRadius) || 0,
       dark: document.body.hasAttribute('data-ds-dark-theme'),
-      style: id === 'new-session' ? 'clear' : bubbleGlass,
+      style: material,
     };
   }
 
@@ -176,7 +155,15 @@
     return /url\("([^"]+)"\)/.exec(value)?.[1] ?? '';
   }
 
-  function describePanes(allowNative, chat) {
+  function findPanes() {
+    const roots = new Map();
+    for (const {pane} of targets) {
+      if (!roots.has(pane)) roots.set(pane, document.querySelector(paneSelectors[pane]));
+    }
+    return roots;
+  }
+
+  function describePanes(roots) {
     const specs = [];
     const marks = [];
     function add(id, element, fill, image = '', tint = '', filter = '') {
@@ -188,7 +175,7 @@
       const key = JSON.stringify([Math.round(w), Math.round(h), fill, image, tint, filter]);
       specs.push({id, x, y, w, h, key, fill, image, tint, filter});
     }
-    if (!allowNative) return {specs, marks};
+    const chat = roots.get('chat');
     const center = chat?.closest('[class$="_centerCol"]');
     if (chat && center) {
       const root = chat.parentElement;
@@ -201,7 +188,7 @@
       marks.push([center, 'data-dsh-native-fill', ''], [root, 'data-dsh-native-fill', ''],
         [chat, 'data-dsh-native-wallpaper', 'chat']);
     }
-    const sidebar = document.querySelector(buttonSelector)?.closest('[class$="_sidebarCol"]');
+    const sidebar = roots.get('sidebar');
     if (sidebar) {
       const css = getComputedStyle(sidebar);
       add('sidebar', sidebar, css.getPropertyValue('--dsw-specific-sidebar-fill').trim(),
@@ -260,35 +247,34 @@
 
   async function update() {
     frame = 0;
-    if (!enabled || waitingForWebPaint || (!installed && !installedPanes.size && !decorated.size)) return;
+    if (!enabled || waitingForWebPaint) return;
     if (pending) { dirty = true; return; }
-    const entries = new Map();
+    if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size) return;
     const allowNative = shouldUseNative();
-    const chat = allowNative ? document.querySelector(chatSelector) : null;
-    if (allowNative) {
-      const sidebar = document.querySelector(buttonSelector);
-      if (sidebar) entries.set('new-session', sidebar);
-      for (const bubble of chat?.querySelectorAll('[data-message-bubble]') ?? []) {
-        if (!ids.has(bubble)) ids.set(bubble, `bubble-${++count}`);
-        entries.set(ids.get(bubble), bubble);
+    const roots = allowNative ? findPanes() : new Map();
+    const entries = new Map();
+    for (const {selector, pane, material} of targets) {
+      for (const element of roots.get(pane)?.querySelectorAll(selector) ?? []) {
+        if (!ids.has(element)) ids.set(element, `region-${++count}`);
+        const id = ids.get(element);
+        if (!entries.has(id)) entries.set(id, {element, pane, material});
       }
     }
-    const elements = new Set(entries.values());
+    const elements = new Set(Array.from(entries.values(), ({element}) => element));
     for (const element of observed) if (!elements.has(element)) { resize.unobserve(element); observed.delete(element); }
     for (const element of elements) if (!observed.has(element)) { resize.observe(element); observed.add(element); }
+    const {specs, marks} = describePanes(roots);
+    const paneIds = new Set(specs.map(({id}) => id));
     const frames = [];
-    const bubbleGlass = getComputedStyle(document.documentElement).getPropertyValue('--dsh-glass-native-material').trim() === 'regular'
-      ? 'regular' : 'clear';
-    for (const [id, element] of entries) {
-      const bounds = visibleFrame(element, id, bubbleGlass);
+    for (const [id, {element, pane, material}] of entries) {
+      if (!paneIds.has(pane)) continue;
+      const bounds = visibleFrame(element, id, pane, material);
       if (bounds) frames.push(bounds);
       if (frames.length === 20) break;
     }
-    const {specs, marks} = describePanes(allowNative, chat);
-    const paneIds = new Set(specs.map(({id}) => id));
-    const availableFrames = frames.filter(({id}) => paneIds.has(id === 'new-session' ? 'sidebar' : 'chat'));
     const backdrop = paneSignature(specs);
-    const signature = JSON.stringify([availableFrames, backdrop]);
+    const mode = allowNative ? 'native' : targets.length ? 'web' : 'off';
+    const signature = JSON.stringify([mode, frames, backdrop]);
     if (signature === previous) return;
     const version = presentationVersion;
     pending = true;
@@ -299,24 +285,20 @@
         marks.some(([nextElement, nextAttribute]) => element === nextElement && attribute === nextAttribute)));
       if (!allowNative) {
         synchronizeDecoration(new Set());
-        if (!installed) {
+        if (installedPanes.size) {
           await bridge.show([], []);
           installedPanes.clear();
-          wallpaperCache.clear();
-          previous = signature;
-          return;
         }
-        // Leave the backing attached behind the opaque Web wallpaper. Only
-        // the glass itself needs to go away during a mode or focus change.
-        if (installedPanes.size) await bridge.hideGlass();
-        previous = signature;
+        if (mode === 'off') wallpaperCache.clear();
+        if (version === presentationVersion) previous = signature;
+        else dirty = true;
         return;
       }
       const reuse = specs.every(({id,key}) => installedPanes.get(id) === key);
       let shown;
       if (reuse) {
         const panes = specs.map(({id,x,y,w,h}) => ({id,x,y,w,h}));
-        const response = bridge.updateGeometry(availableFrames, panes);
+        const response = bridge.updateGeometry(frames, panes);
         if (!response.ok) throw new Error(response.error);
         shown = response.ids;
       } else {
@@ -328,14 +310,14 @@
           dirty = true;
           return;
         }
-        shown = await bridge.show(availableFrames, panes);
+        shown = await bridge.show(frames, panes);
       }
       installedPanes = new Map(specs.map(({id,key}) => [id,key]));
       // The IPC acknowledgment confirms the AppKit views were updated. Allow
       // the compositor to present them before dropping the Web background.
       if (marks.some(([element, attribute]) => !marked.some(([node, name]) => node === element && name === attribute))) {
         await afterPaint();
-        const current = describePanes(true, document.querySelector(chatSelector));
+        const current = describePanes(findPanes());
         if (marks.some(([element, attribute]) => !current.marks.some(([node, name]) => node === element && name === attribute))
             || backdrop !== paneSignature(current.specs)) {
           dirty = true;
@@ -350,19 +332,17 @@
       const active = new Set();
       if (shouldUseNative()) {
         for (const id of shown) {
-          const element = entries.get(id);
-          if (element?.isConnected) active.add(element);
+          const entry = entries.get(id);
+          if (entry?.element.isConnected && roots.get(entry.pane)?.contains(entry.element)) active.add(entry.element);
         }
       }
       synchronizeDecoration(active);
       if (shouldUseNative()) markPanes(marks);
     } catch (error) {
       console.warn('Native glass unavailable:', error);
-      native = false;
       enabled = false;
       synchronizeDecoration(new Set());
       markPanes([]);
-      label();
       await afterPaint();
       await bridge.show([], []).catch(() => {});
     } finally {
@@ -371,36 +351,46 @@
     }
   }
 
-  label();
   bridge.onFocusChanged(focusChanged);
   const initialFocusVersion = focusVersion;
   void Promise.all([bridge.available(), bridge.focused()]).then(([available, initialFocus]) => {
     enabled = available;
     if (focusVersion === initialFocusVersion) focused = initialFocus;
-    label();
     schedule();
   }).catch(() => {});
-  toggle.addEventListener('click', () => {
-    native = !native;
-    localStorage.setItem('dsh-glass-pilot-mode', native ? 'native' : 'web');
-    label();
-    presentationChanged();
-  });
-  accessibility.addEventListener('change', () => { label(); presentationChanged(); });
+  accessibility.addEventListener('change', presentationChanged);
   document.addEventListener('visibilitychange', presentationChanged);
   window.addEventListener('resize', schedule);
   document.addEventListener('scroll', schedule, { capture: true, passive: true });
-  function pluginChanged() {
-    const next = Boolean(document.querySelector(pluginSelector));
-    if (next !== installed) {
-      installed = next;
-      label();
+  function parseTargets(source) {
+    if (!source || source.length > 16_384) return [];
+    try {
+      const rules = JSON.parse(source);
+      if (!Array.isArray(rules) || rules.length > 20) return [];
+      for (const rule of rules) {
+        if (!rule || typeof rule.selector !== 'string' || typeof rule.pane !== 'string' || !Object.hasOwn(paneSelectors, rule.pane)
+            || !['clear', 'regular'].includes(rule.material)) return [];
+        document.documentElement.matches(rule.selector);
+      }
+      return rules;
+    } catch {
+      return [];
+    }
+  }
+
+  function pluginChanged(records = []) {
+    const next = document.querySelector(pluginSelector)?.getAttribute(targetAttribute) ?? null;
+    if (next !== targetSource) {
+      targetSource = next;
+      targets = parseTargets(next);
       presentationChanged();
       return;
     }
-    if (installed) schedule();
+    if (targets.length && records.some(record => !effectAttributes.has(record.attributeName))) schedule();
   }
-  new MutationObserver(pluginChanged).observe(document.head, { subtree: true, childList: true, characterData: true });
-  new MutationObserver(pluginChanged).observe(document.body, { subtree: true, childList: true, characterData:true, attributes: true,
-    attributeFilter: ['class', 'hidden', 'aria-hidden', 'data-ds-dark-theme'] });
+  const mutations = new MutationObserver(pluginChanged);
+  const mutationOptions = {subtree: true, childList: true, characterData: true, attributes: true};
+  mutations.observe(document.head, mutationOptions);
+  mutations.observe(document.body, mutationOptions);
+  pluginChanged();
 })();
