@@ -14,7 +14,7 @@ on:
           - xcode-27
           - macos-26
       force_build:
-        description: Rebuild even if a candidate for this DMG and commit already exists
+        description: Rebuild an installer that already has a public prerelease
         type: boolean
         default: false
 
@@ -36,7 +36,10 @@ jobs:
       size: ${{ steps.probe.outputs.size }}
       macos_image: ${{ steps.probe.outputs.macos_image }}
       artifact_name: ${{ steps.probe.outputs.artifact_name }}
+      release_tag: ${{ steps.probe.outputs.release_tag }}
+      fingerprint: ${{ steps.probe.outputs.fingerprint }}
       build: ${{ steps.probe.outputs.build }}
+      publish: ${{ steps.probe.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,9 +63,11 @@ jobs:
           fingerprint=$(jq -er .fingerprint <<< "$metadata")
           supported=$(jq -er .version desktop/upstream.json)
           artifact="liquid-glass-$version-${fingerprint:0:20}-${GITHUB_SHA:0:12}-$MACOS_IMAGE"
+          release_tag="liquid-glass-$version-${fingerprint:0:20}"
           {
             printf 'version=%s\netag=%s\nsize=%s\n' "$version" "$etag" "$size"
             printf 'macos_image=%s\nartifact_name=%s\n' "$MACOS_IMAGE" "$artifact"
+            printf 'release_tag=%s\nfingerprint=%s\n' "$release_tag" "$fingerprint"
           } >> "$GITHUB_OUTPUT"
           {
             printf '## DeepSeek website Apple Silicon installer\n\n'
@@ -74,14 +79,20 @@ jobs:
             echo "::error::Website DMG is for $version; qualify that version before building it."
             exit 1
           fi
-          if [[ "$FORCE_BUILD" != 'true' ]]; then
-            existing=$(gh api --method GET "/repos/$GITHUB_REPOSITORY/actions/artifacts" \
-              -f name="$artifact" --jq '[.artifacts[] | select(.expired == false)] | length')
-            if [[ "$existing" -gt 0 ]]; then
+          released=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -c --arg tag "$release_tag" '.[][] | select(.tag_name == $tag and .draft == false)')
+          if [[ -n "$released" ]]; then
+            jq -e '.prerelease and ([.assets[] | select(.state == "uploaded") | .name] |
+              index("DeepSeek-Harness-Liquid-Glass-arm64.dmg") != null and
+              index("SHA256SUMS") != null)' <<< "$released" >/dev/null
+            printf 'publish=false\n' >> "$GITHUB_OUTPUT"
+            if [[ "$FORCE_BUILD" != 'true' ]]; then
               printf 'build=false\n' >> "$GITHUB_OUTPUT"
-              printf '\nA verified candidate for this installer and source commit is already available.\n' >> "$GITHUB_STEP_SUMMARY"
+              printf '\nThis installer already has a public prerelease at `%s`.\n' "$release_tag" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
+          else
+            printf 'publish=true\n' >> "$GITHUB_OUTPUT"
           fi
           printf 'build=true\n' >> "$GITHUB_OUTPUT"
           printf '\nBuilding a candidate on `%s`.\n' "$MACOS_IMAGE" >> "$GITHUB_STEP_SUMMARY"
@@ -138,3 +149,53 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  publish:
+    needs: [detect, build]
+    if: needs.detect.outputs.publish == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download and verify the tested DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ needs.detect.outputs.artifact_name }}
+          FINGERPRINT: ${{ needs.detect.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT_NAME" --dir candidate
+          cd candidate
+          sha256sum --check SHA256SUMS
+          jq -e --arg fingerprint "$FINGERPRINT" '.fingerprint == $fingerprint' UPSTREAM.json >/dev/null
+          mkdir ../release
+          mv 'DeepSeek Harness (Liquid Glass).dmg' ../release/DeepSeek-Harness-Liquid-Glass-arm64.dmg
+          mv UPSTREAM.json ../release/
+          cd ../release
+          sha256sum DeepSeek-Harness-Liquid-Glass-arm64.dmg UPSTREAM.json > SHA256SUMS
+      - name: Publish the GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.detect.outputs.release_tag }}
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf 'Apple Silicon test build based on official DSH Desktop %s.\n\nAd-hoc signed for testing. Install manually from the DMG.\n\nBuild: %s/%s/actions/runs/%s\n' \
+            "$VERSION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > release-notes.md
+          existing=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -c --arg tag "$RELEASE_TAG" '.[][] | select(.tag_name == $tag)')
+          if [[ -n "$existing" ]]; then
+            if ! jq -e '.draft and .prerelease' <<< "$existing" >/dev/null; then
+              echo '::error::The release tag already has a public release.'
+              exit 1
+            fi
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes-file release-notes.md
+            gh release upload "$RELEASE_TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "DeepSeek Harness ${VERSION} (Liquid Glass)" --notes-file release-notes.md \
+              --draft --prerelease --latest=false
+          fi
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false

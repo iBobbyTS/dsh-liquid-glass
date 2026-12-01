@@ -42,6 +42,6 @@ DSH_GLASS_PILOT_TEST=1 "/path/to/DeepSeek Harness.app/Contents/MacOS/DeepSeek Ha
 
 ## GitHub Actions
 
-[Official macOS DMG](../.github/workflows/official-dmg.yml) 每天在 Edmonton 时间 09:17 检查 DeepSeek 官网的 Apple Silicon DMG。它使用文件名、ETag 和大小识别安装包，遇到该安装包和当前源码已有未过期的候选产物时跳过构建。若官网版本与 `desktop/upstream.json` 的已支持版本不同，本次运行会报告版本并等待适配。
+[Official macOS DMG](../.github/workflows/official-dmg.yml) 每天在 Edmonton 时间 09:17 检查 DeepSeek 官网的 Apple Silicon DMG。它使用文件名、ETag 和大小识别安装包。新包通过验签、插件检查和重打包后，默认分支上的工作流会自动在 [GitHub Releases](https://github.com/iBobbyTS/dsh-liquid-glass/releases) 发布临时签名的测试 DMG、上游元数据和 SHA-256 校验值。已发布的安装包会跳过构建。若官网版本与 `desktop/upstream.json` 的已支持版本不同，本次运行会报告版本并等待适配。
 
-可以手动运行该工作流并强制重建。默认 runner 是 `xcode-27`，也可手动选择 `macos-26`。成功时在运行页面的 Artifacts 下载测试 DMG、实测通过的插件 `.tgz`、官方安装包元数据和 SHA-256 校验值。产物保留 30 天，供验证使用。
+可以手动运行该工作流并强制生成测试产物。默认 runner 是 `xcode-27`，也可手动选择 `macos-26`。运行页面的 Artifacts 还包含实测通过的插件 `.tgz`，保留 30 天。
