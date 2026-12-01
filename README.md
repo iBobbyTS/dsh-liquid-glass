@@ -1,49 +1,35 @@
 # DSH Liquid Glass
 
-独立的 DeepSeek Harness 外观插件。玻璃表面使用 DSH 当前的配色，支持控件在玻璃状态下优先使用透明材质。主题可以继续覆盖 DSH 的颜色，也可以提供壁纸和装饰素材。
+DeepSeek Harness 的外观插件。玻璃表面使用 DSH 当前配色，可与提供壁纸和装饰的主题一起使用。
 
-目标版本为 DSH 0.2.2-rc.5（源码 `9c2670d3bce5275e0d1610272958121af87787bb`）。
+已验证版本为 DSH `0.2.2-rc.5`，对应源码 `9c2670d3bce5275e0d1610272958121af87787bb`。
 
-## 仅安装插件
+- 独立插件在 macOS 27.0.1（Apple Silicon）使用官方 Desktop 随附的 CLI，从实际 `.tgz` 离线安装到隔离的 `desktop` Profile。DSH Host 报告插件正在运行，Web Client 在 Chrome 中渲染了玻璃效果。另在官方 Desktop 窗口实测了设置里的关闭和重新开启。
+- 原生内嵌测试版在同一平台验证过内嵌插件加载、原生玻璃及单实例行为。
 
-构建好的目录可直接通过 DSH 的插件管理界面以本地目录添加，或运行 `dsh plugin --profile <Profile> add file:/absolute/path/to/dsh-liquid-glass`。安装使用预构建的 `lib/`，普通 DSH 使用 Web 玻璃。插件无需主题。
+## 安装独立插件
 
-**设置 → Liquid Glass** 可以完全关闭玻璃效果。开关会记住选择，关闭后也可从同一处重新开启。
+准备预构建的 `local-dsh-liquid-glass-0.1.0.tgz`。如果手上只有源码仓库，在仓库里运行 `npm pack` 即可把 Git 中的预构建文件打成安装包。
 
-## 编译原生桌面测试版
-
-在 macOS 26 或更新版本上，准备 DSH Desktop 0.2.2-rc.5、Xcode Command Line Tools、Node headers 和 `@electron/asar`。可通过 `DSH_NODE_HEADERS` 和 `DSH_ASAR_ROOT` 指向本机工具。
-
-在 Apple Silicon 上，可以直接从 DeepSeek 下载固定版本的官方 DMG，使用现有的 `lib/` 打包测试版：
+首次使用时，先打开官方 DeepSeek Harness Desktop，让它初始化 `desktop` Profile。完全退出应用后，用应用自带的 CLI 安装。应用或安装包放在其他目录时替换对应路径。
 
 ```sh
-bash desktop/build-pilot-dmg.sh
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" \
+  plugin --profile desktop add "/absolute/path/to/local-dsh-liquid-glass-0.1.0.tgz"
 ```
 
-默认生成 `dist/DeepSeek Harness (Liquid Glass).dmg`，镜像内的应用名为 `DeepSeek Harness.app`。可传入一个新的 DMG 路径来指定输出位置。
+重新打开 DeepSeek Harness 后，可在「设置 → Liquid Glass」关闭或开启 Web 玻璃。应用自带运行所需的工具，安装插件无需系统 Node.js 或编译。源码和分发包的第三方许可见 [THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt)。
 
-如果修改过插件源码，先运行 `pnpm install --frozen-lockfile` 和 `pnpm build:runtime`。如果已经有官方 App，也可以直接传入它的路径：
+## 从源码维护
+
+构建工具要求 Node.js 22.18 及以上的 22.x，或 Node.js 24.11 及以上，以及 pnpm 10.28.2。源码改动后执行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build:runtime
-bash desktop/build-pilot.sh "/Applications/DeepSeek Harness.app" "/absolute/path/DeepSeek Harness.app"
+pnpm check
 ```
 
-第三个参数可选，指定已构建的昔涟主题目录，便于并装对比。此命令编译 AppKit 模块、接入 Electron 桥接，并把插件嵌入 App。默认沿用官方 Electron 数据目录和 DSH 的 `desktop` Profile。拿到单实例锁后，App 在运行时加载内嵌插件，保留 Profile 中已有的配置。
+`pnpm check:dist` 会在临时目录重建并比较所有运行文件、检查实际 `.tgz`，然后使用隔离的 Profile 验证安装、Host 加载和 Web Client 渲染。`pnpm check` 一并运行类型检查和单元测试。这两个命令需要 macOS、官方 DSH Desktop `0.2.2-rc.5`、Chrome 和本地回环连接。可用 `DSH_GLASS_STOCK_APP` 指定官方 `.app`，用 `DSH_GLASS_CHROME` 指定 Chrome 可执行文件。也可以单独执行 `pnpm typecheck` 和 `pnpm test`。
 
-支持原生时会自动启用，失焦或启用高对比度、减少透明度时会回退到 Web。**设置 → Liquid Glass** 可选择用户气泡的 **Clear** 或 **Regular**，也可同时关闭 Web 和原生玻璃。
-
-使用隔离 Profile 和本地模拟模型时，从终端显式启动测试模式：
-
-```sh
-DSH_GLASS_PILOT_TEST=1 "/path/to/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"
-```
-
-测试模式默认使用 `~/Library/Application Support/DSH Liquid Glass Pilot`。可用 `DSH_GLASS_PILOT_STATE` 指定独立测试目录。
-
-插件决定哪些控件使用原生玻璃，当前覆盖「新会话」与用户气泡。桌面层负责裁剪和绘制。修改控件规则只需重新构建插件；要把新版内嵌插件分发给用户，再重打包并签名桌面 App。
-
-调整主题时，可从 DSH 默认配色继承，或为插件提供 `--dsh-glass-fill`、`--dsh-glass-light`、`--dsh-glass-fallback`、`--dsh-glass-edge`。原生侧栏的可选壁纸信息为 `--dsh-glass-sidebar-picture` 与 `--dsh-glass-sidebar-scrim`。
-
-维护命令为 `pnpm build:runtime` 与 `pnpm check`。
+原生桌面版的构建及测试说明在源码仓库的 `docs/desktop-pilot.md`。
