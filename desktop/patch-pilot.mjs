@@ -1,6 +1,7 @@
 import {cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import upstream from './upstream.json' with {type: 'json'};
 
 const source = fileURLToPath(new URL('./', import.meta.url));
 const target = process.argv[2];
@@ -13,9 +14,9 @@ const protocol = 'if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === "1")
 const onboarding = 'if (!enteredWorkspace && needsWelcome({';
 const aboutVersion = 'applicationVersion: app.getVersion(),';
 const mainStart = 'async function main() {';
-if (manifest.version !== '0.2.2-rc.5' || !main.includes(protocol) || !main.includes(onboarding) ||
+if (manifest.version !== upstream.version || !main.includes(protocol) || !main.includes(onboarding) ||
     !main.includes(aboutVersion) || !main.includes(mainStart)) {
-  throw new Error('The native pilot requires the stock DSH Desktop 0.2.2-rc.5 archive.');
+  throw new Error(`The native pilot requires the stock DSH Desktop ${upstream.version} archive.`);
 }
 
 function patchFile(path, anchor, replacement) {

@@ -10,6 +10,12 @@ bash desktop/build-pilot-dmg.sh
 
 默认生成 `dist/DeepSeek Harness (Liquid Glass).dmg`，镜像内的应用名为 `DeepSeek Harness.app`。可传入尚不存在的 DMG 路径来指定输出位置。当前使用临时签名，供本机测试。
 
+也可以提供已经下载的官方 DMG。脚本会在使用前挂载镜像并校验官方 App 的签名。
+
+```sh
+bash desktop/build-pilot-dmg.sh "dist/DeepSeek Harness (Liquid Glass).dmg" "/absolute/path/to/official.dmg"
+```
+
 如果修改过插件源码，先运行 `pnpm install --frozen-lockfile` 和 `pnpm build:runtime`。如已准备官方 App，也可直接传入路径。
 
 ```sh
@@ -33,3 +39,9 @@ DSH_GLASS_PILOT_TEST=1 "/path/to/DeepSeek Harness.app/Contents/MacOS/DeepSeek Ha
 插件定义原生玻璃适用的控件，当前包括「新会话」和用户气泡。桌面层负责裁剪和绘制。修改控件规则可单独构建插件。分发更新后的内嵌版本时需要重打包并签名桌面 App。
 
 主题可继承 DSH 默认配色，或为插件提供 `--dsh-glass-fill`、`--dsh-glass-light`、`--dsh-glass-fallback`、`--dsh-glass-edge`。原生侧栏的可选壁纸信息为 `--dsh-glass-sidebar-picture` 与 `--dsh-glass-sidebar-scrim`。
+
+## GitHub Actions
+
+[Official macOS DMG](../.github/workflows/official-dmg.yml) 每天在 Edmonton 时间 09:17 检查 DeepSeek 官网的 Apple Silicon DMG。它使用文件名、ETag 和大小识别安装包，遇到该安装包和当前源码已有未过期的候选产物时跳过构建。若官网版本与 `desktop/upstream.json` 的已支持版本不同，本次运行会报告版本并等待适配。
+
+可以手动运行该工作流并强制重建。默认 runner 是 `xcode-27`，也可手动选择 `macos-26`。成功时在运行页面的 Artifacts 下载测试 DMG、实测通过的插件 `.tgz`、官方安装包元数据和 SHA-256 校验值。产物保留 30 天，供验证使用。

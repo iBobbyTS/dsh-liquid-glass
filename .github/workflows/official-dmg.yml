@@ -1,0 +1,140 @@
+name: Official macOS DMG
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+      timezone: America/Edmonton
+  workflow_dispatch:
+    inputs:
+      macos_image:
+        description: macOS ARM64 runner
+        type: choice
+        default: xcode-27
+        options:
+          - xcode-27
+          - macos-26
+      force_build:
+        description: Rebuild even if a candidate for this DMG and commit already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: official-dmg-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.probe.outputs.version }}
+      etag: ${{ steps.probe.outputs.etag }}
+      size: ${{ steps.probe.outputs.size }}
+      macos_image: ${{ steps.probe.outputs.macos_image }}
+      artifact_name: ${{ steps.probe.outputs.artifact_name }}
+      build: ${{ steps.probe.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Check DeepSeek's website installer
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MACOS_IMAGE: ${{ inputs.macos_image || 'xcode-27' }}
+          FORCE_BUILD: ${{ inputs.force_build }}
+        run: |
+          set -euo pipefail
+          metadata=$(node scripts/official-dmg.mjs probe)
+          version=$(jq -er .version <<< "$metadata")
+          etag=$(jq -er .etag <<< "$metadata")
+          size=$(jq -er .size <<< "$metadata")
+          fingerprint=$(jq -er .fingerprint <<< "$metadata")
+          supported=$(jq -er .version desktop/upstream.json)
+          artifact="liquid-glass-$version-${fingerprint:0:20}-${GITHUB_SHA:0:12}-$MACOS_IMAGE"
+          {
+            printf 'version=%s\netag=%s\nsize=%s\n' "$version" "$etag" "$size"
+            printf 'macos_image=%s\nartifact_name=%s\n' "$MACOS_IMAGE" "$artifact"
+          } >> "$GITHUB_OUTPUT"
+          {
+            printf '## DeepSeek website Apple Silicon installer\n\n'
+            printf -- '- Version: `%s`\n- ETag: `%s`\n- Size: %s bytes\n' "$version" "$etag" "$size"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$version" != "$supported" ]]; then
+            printf '\nDesktop %s needs a compatibility update. The current patch and checks target %s.\n' "$version" "$supported" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Website DMG is for $version; qualify that version before building it."
+            exit 1
+          fi
+          if [[ "$FORCE_BUILD" != 'true' ]]; then
+            existing=$(gh api --method GET "/repos/$GITHUB_REPOSITORY/actions/artifacts" \
+              -f name="$artifact" --jq '[.artifacts[] | select(.expired == false)] | length')
+            if [[ "$existing" -gt 0 ]]; then
+              printf 'build=false\n' >> "$GITHUB_OUTPUT"
+              printf '\nA verified candidate for this installer and source commit is already available.\n' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          printf 'build=true\n' >> "$GITHUB_OUTPUT"
+          printf '\nBuilding a candidate on `%s`.\n' "$MACOS_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: detect
+    if: needs.detect.outputs.build == 'true'
+    runs-on: ${{ needs.detect.outputs.macos_image }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/dsh-build-tools"
+          npm install --prefix "$tool_dir" --no-save --no-audit --no-fund pnpm@10.28.2 @electron/asar@3.2.18
+          node_headers=$(node -p 'require("node:path").resolve(process.execPath, "../../include/node")')
+          test -f "$node_headers/node_api.h"
+          test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          printf '%s\n' "$tool_dir/node_modules/.bin" >> "$GITHUB_PATH"
+          printf 'DSH_NODE_HEADERS=%s\nDSH_ASAR_ROOT=%s\n' "$node_headers" "$tool_dir/node_modules/@electron/asar" >> "$GITHUB_ENV"
+      - name: Install plugin development dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Download the detected installer
+        env:
+          UPSTREAM_VERSION: ${{ needs.detect.outputs.version }}
+          UPSTREAM_ETAG: ${{ needs.detect.outputs.etag }}
+          UPSTREAM_SIZE: ${{ needs.detect.outputs.size }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/candidate
+          node scripts/official-dmg.mjs download "$RUNNER_TEMP/deepseek-official.dmg" > dist/candidate/UPSTREAM.json
+          jq . dist/candidate/UPSTREAM.json
+      - name: Verify, test, and package
+        env:
+          DSH_GLASS_CHECK_PLUGIN: '1'
+          DSH_GLASS_CHECKED_ARCHIVE_DIR: ${{ github.workspace }}/dist/candidate
+        run: |
+          set -euo pipefail
+          bash desktop/build-pilot-dmg.sh 'dist/candidate/DeepSeek Harness (Liquid Glass).dmg' "$RUNNER_TEMP/deepseek-official.dmg"
+          cd dist/candidate
+          shasum -a 256 -- ./*.dmg ./*.tgz UPSTREAM.json > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.detect.outputs.artifact_name }}
+          path: dist/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

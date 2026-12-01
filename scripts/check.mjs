@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync} from 'node:fs';
+import {constants, copyFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, relative, resolve} from 'node:path';
+import {basename, join, relative, resolve} from 'node:path';
 import {checkArchive} from './check-archive.mjs';
 import {checkStandalone} from './check-standalone.mjs';
 
@@ -23,7 +23,7 @@ try {
       node(['node_modules/typescript/bin/tsc', '-p', tsconfig]);
     }
   }
-  if (mode !== 'dist') node(['--test', 'test/client.test.mjs']);
+  if (mode !== 'dist') node(['--test', 'test/client.test.mjs', 'test/official-dmg.test.mjs']);
   if (mode !== 'test') {
     const buildDir = join(scratch, 'build');
     for (const file of ['package.json', 'pnpm-lock.yaml', 'scripts', 'src', 'tsconfig.json', 'tsconfig.client.json']) {
@@ -42,6 +42,8 @@ try {
       ...runtimeFiles(join(root, 'src')).map(file => join('src', file)),
     ]);
     await checkStandalone(scratch, archive, manifest);
+    const archiveDir = process.env.DSH_GLASS_CHECKED_ARCHIVE_DIR;
+    if (archiveDir) copyFileSync(archive, join(archiveDir, basename(archive)), constants.COPYFILE_EXCL);
   }
 } finally {
   rmSync(scratch, {recursive: true, force: true});

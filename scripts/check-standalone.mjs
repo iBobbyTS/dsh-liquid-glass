@@ -5,8 +5,9 @@ import {closeSync, mkdirSync, openSync, readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
+import upstream from '../desktop/upstream.json' with {type: 'json'};
 
-const dshVersion = '0.2.2-rc.5';
+const dshVersion = upstream.version;
 const hostScript = fileURLToPath(new URL('./check-dsh-host.mjs', import.meta.url));
 
 async function poll(check, timeoutMessage, child) {
