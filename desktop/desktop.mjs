@@ -1,0 +1,132 @@
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { initializeFixture } from './fixture.mjs';
+
+const require = createRequire(import.meta.url);
+const state = process.env.DSH_GLASS_PILOT_STATE || join(app.getPath('appData'), 'DSH Liquid Glass Pilot');
+const userData = join(state, 'electron');
+mkdirSync(userData, { recursive: true, mode: 0o700 });
+app.setPath('userData', userData);
+app.setAppLogsPath(join(state, 'logs'));
+process.env.DSH_HOME = join(state, 'dsh');
+
+let addon;
+try {
+  const candidate = require('./underlay.node');
+  if (candidate.available()) addon = candidate;
+} catch (error) {
+  console.warn('Native glass library:', error.message);
+}
+const rendererCode = readFileSync(new URL('./renderer.js', import.meta.url), 'utf8');
+const active = new WeakSet();
+const empty = JSON.stringify({panes: [], regions: []});
+
+function isPrimary(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'dsh-app:' && parsed.hostname === 'app';
+  } catch {
+    return false;
+  }
+}
+
+function trustedWindow(event) {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isPrimary(event.senderFrame.url)) {
+    throw new Error('Native glass pilot requires the DSH application frame');
+  }
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (!window) throw new Error('Native glass pilot requires a desktop window');
+  return window;
+}
+
+function clear(window) {
+  if (addon && !window.isDestroyed() && active.has(window)) {
+    addon.apply(window.getNativeWindowHandle(), empty, []);
+    active.delete(window);
+  }
+}
+
+ipcMain.handle('dsh-glass-pilot:available', (event) => Boolean(trustedWindow(event) && addon));
+ipcMain.handle('dsh-glass-pilot:focused', (event) => trustedWindow(event).isFocused());
+ipcMain.handle('dsh-glass-pilot:hide-glass', (event) => {
+  const window = trustedWindow(event);
+  if (addon && active.has(window)) {
+    addon.apply(window.getNativeWindowHandle(), '{"keepBackdrop":true}', []);
+  }
+});
+function update(event, requested, requestedPanes, geometryOnly = false) {
+  const window = trustedWindow(event);
+  if (!addon) return [];
+  if (!Array.isArray(requested) || requested.length > 20 ||
+      !Array.isArray(requestedPanes) || requestedPanes.length > 3) throw new Error('Invalid glass frames');
+  if (!requestedPanes.length) {
+    clear(window);
+    return [];
+  }
+  const [width, height] = window.getContentSize();
+  const zoom = event.sender.getZoomFactor();
+  function geometry(item, withinWindow = true) {
+    const {x, y, w, h} = item;
+    if (![x,y,w,h].every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000) || w <= 0 || h <= 0 ||
+        (withinWindow && (x < -2 || y < -2 || (x + w) * zoom > width + 2 || (y + h) * zoom > height + 2))) {
+      throw new Error('Invalid glass geometry');
+    }
+    return {x:x*zoom, y:y*zoom, w:w*zoom, h:h*zoom};
+  }
+  const images = [];
+  const panes = requestedPanes.map(item => {
+    if (!['center','chat','sidebar'].includes(item.id)) throw new Error('Invalid backdrop');
+    const png = item.png;
+    if (png != null && (geometryOnly || !(png instanceof Uint8Array) || png.byteLength > 16_000_000)) throw new Error('Invalid backdrop image');
+    images.push(png == null ? null : Buffer.from(png));
+    return {id:item.id, ...geometry(item)};
+  });
+  const regions = requested.map(item => {
+    const frame = geometry(item, false);
+    const clip = geometry(item.clip);
+    if (typeof item.id !== 'string' || !/^(new-session|bubble-[0-9]{1,9})$/.test(item.id)
+        || !Number.isFinite(item.radius) || item.radius < 0) throw new Error('Invalid glass region');
+    const style = item.id.startsWith('bubble-') && item.style === 'regular' ? 'regular' : 'clear';
+    return {id:item.id, ...frame, clip, style, dark:item.dark === true, radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
+  });
+  active.add(window);
+  if (!addon.apply(window.getNativeWindowHandle(), JSON.stringify({panes, regions}), images)) {
+    clear(window);
+    throw new Error('Could not draw glass backdrop');
+  }
+  return regions.map(region => region.id);
+}
+ipcMain.handle('dsh-glass-pilot:show', (event, regions, panes) => update(event, regions, panes));
+ipcMain.on('dsh-glass-pilot:geometry', (event, regions, panes) => {
+  try {
+    event.returnValue = {ok:true, ids:update(event, regions, panes, true)};
+  } catch (error) {
+    event.returnValue = {ok:false, error:error.message};
+  }
+});
+
+app.on('browser-window-created', (_event, window) => {
+  const contents = window.webContents;
+  const publishFocus = (focused) => {
+    if (!contents.isDestroyed() && isPrimary(contents.getURL())) {
+      contents.send('dsh-glass-pilot:focus-changed', focused);
+    }
+  };
+  window.on('focus', () => publishFocus(true));
+  window.on('blur', () => publishFocus(false));
+  contents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) clear(window);
+  });
+  contents.on('dom-ready', () => {
+    if (isPrimary(contents.getURL())) {
+      void contents.executeJavaScript(rendererCode).catch(error => console.warn('Native glass UI:', error.message));
+    }
+  });
+  contents.on('render-process-gone', () => clear(window));
+  window.on('close', () => clear(window));
+});
+
+await initializeFixture(state);
+await import('../lib/main.js');

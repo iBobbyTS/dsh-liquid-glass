@@ -1,0 +1,11 @@
+export const updateButton = '[class$="_settingsArea"] [class*="_triggerRow"] > button[class$="_indicator"][aria-disabled]';
+export const sidebarStart = 'button[class$="_newSession"][aria-label]:has([class*="_newSessionLabel"])';
+const sidebarNav = 'nav[class$="_panelList"]';
+export const sidebarEntry = `${sidebarNav} > [class*="_panelEntry"]`;
+const sidebarTrigger = `${sidebarNav} :is(button[class*="_panelRow"], button[class*="_panelActive"]):not(${sidebarEntry} *)`;
+const sidebarSettings = '[data-slot="sidebar.settings"] button[class*="_trigger"]:not(:disabled, [aria-disabled="true"])';
+const footerSlot = '[data-slot="sidebar.footer.action"]';
+export const sidebarFooter = `${footerSlot} :is(button, a[href], [role="button"]):not(:disabled, [aria-disabled="true"], ${footerSlot} :is([role="menu"], [role="dialog"]) *)`;
+const workspaceAction = ':is([data-sidebar-workspace-header], [class*="_sectionHeader"]:has(> [class*="_searchSlot"])) button';
+export const sidebarControls = `:is(${sidebarTrigger}, ${sidebarSettings}, ${workspaceAction}):not(:disabled, [aria-disabled="true"])`;
+export const sidebarListRow = ':is([data-row-key^="workspace:"], [data-row-key^="session:"][aria-selected="false"])';
