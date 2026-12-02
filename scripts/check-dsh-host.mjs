@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -32,6 +33,12 @@ if (mode === 'init') {
     const rows = entries.filter(row => row.moduleName === name);
     assert.equal(rows.length, 1, `Host inventory must contain one row for ${name}`);
     assert.equal(rows[0].fiberPhase, 'active', rows[0].diagnostic ?? `Host plugin ${name} did not activate`);
+    for (const [language, locale] of [['zh-CN', 'zh'], ['en', 'en'], ['ja', 'en']]) {
+      const path = `locale/detail.${locale}.md`;
+      const markdown = readFileSync(join(projectDir, 'node_modules', name, path), 'utf8');
+      assert.deepEqual(await ctx.pluginManager.readBundleDetail(name, language), {status: 'found', origin: 'locale', path, markdown});
+    }
+    console.log('DSH reads the short plugin detail for Chinese, English and the English fallback.');
     const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}`);
     const disconnected = once(process, 'disconnect');
     process.send({url});

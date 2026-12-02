@@ -16,7 +16,8 @@ export async function checkArchive(root, scratch, sourceFiles) {
   ], {cwd: root, encoding: 'utf8'}));
   const archive = join(scratch, result.filename);
   const packagingFiles = sourceManifest.files.filter(path => path.startsWith('desktop/'));
-  const expected = new Set(['package.json', 'README.md', 'THIRD-PARTY-NOTICES.txt', 'cordis.patch.yml', ...sourceFiles, ...packagingFiles]);
+  const detailFiles = ['locale/en.json', 'locale/zh.json', 'locale/detail.en.md', 'locale/detail.zh.md'];
+  const expected = new Set(['package.json', 'README.md', 'THIRD-PARTY-NOTICES.txt', 'cordis.patch.yml', ...detailFiles, ...sourceFiles, ...packagingFiles]);
   const entries = execFileSync('tar', ['-tzf', archive], {encoding: 'utf8'}).trim().split('\n');
   assert.deepEqual(entries.sort(), [...expected].map(file => `package/${file}`).sort(), 'Packaged file list differs');
   const extracted = join(scratch, 'archive');
@@ -59,11 +60,19 @@ export async function checkArchive(root, scratch, sourceFiles) {
     const {sources} = JSON.parse(readFileSync(mapping, 'utf8'));
     for (const source of sources) packagedPath(source, 'sourcemap source', dirname(mapping));
   }
-  const readme = readFileSync(join(packageDir, 'README.md'), 'utf8');
-  for (const [, href] of readme.matchAll(/\]\(([^\s)]+)\)/g)) {
-    if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(href)) continue;
-    packagedPath(decodeURIComponent(href.split(/[?#]/, 1)[0]), 'README link');
+  const documents = ['README.md'];
+  for (const locale of ['en', 'zh']) {
+    const {meta} = JSON.parse(readFileSync(join(packageDir, 'locale', `${locale}.json`), 'utf8'));
+    assert.equal(meta?.detail, `locale/detail.${locale}.md`);
+    documents.push(meta.detail);
   }
-  console.log(`Checked ${result.filename}: archived manifest, bundle patch, Host, Client, sourcemaps and README links.`);
+  for (const document of documents) {
+    const file = packagedPath(document, 'documentation');
+    for (const [, href] of readFileSync(file, 'utf8').matchAll(/\]\(([^\s)]+)\)/g)) {
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(href)) continue;
+      packagedPath(decodeURIComponent(href.split(/[?#]/, 1)[0]), `${document} link`, dirname(file));
+    }
+  }
+  console.log(`Checked ${result.filename}: archived manifest, bundle patch, Host, Client, sourcemaps and documentation.`);
   return {archive, manifest};
 }

@@ -94,6 +94,26 @@ DSH_GLASS_PILOT_TEST=1 "/path/to/DeepSeek Harness.app/Contents/MacOS/DeepSeek Ha
 
 主题可继承 DSH 默认配色，或为插件提供 `--dsh-glass-fill`、`--dsh-glass-light`、`--dsh-glass-fallback`、`--dsh-glass-edge`。原生侧栏的可选壁纸信息为 `--dsh-glass-sidebar-picture` 与 `--dsh-glass-sidebar-scrim`。
 
+## 本机开发版
+
+用已支持的官方 App 作为输入，构建只带原生玻璃桥接的开发版。开发版沿用默认的 `~/.dsh/profiles/desktop`，与其他使用这个 Profile 的桌面版轮流启动。将开发版 App 放在插件源码目录之外，以便 DSH 通过链接加载源码。
+
+```sh
+DEV_APP="/path/outside/plugin-checkout/DeepSeek Harness (Liquid Glass Dev).app"
+bash desktop/build-pilot.sh --no-embedded-plugins "/path/to/official/DeepSeek Harness.app" "$DEV_APP"
+```
+
+如需直连插件源码，先退出正在运行的 DeepSeek Harness，在插件仓库根目录运行：
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build:runtime
+"$DEV_APP/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add "link:$PWD"
+open "$DEV_APP"
+```
+
+日常改动插件后重新运行 `pnpm build:runtime` 并重启开发版。改动原生桥接或 AppKit 绘制时，重新构建开发版 App。
+
 ## GitHub Actions
 
 [Official macOS DMG](../.github/workflows/official-dmg.yml) 每天在 Edmonton 时间 09:17 检查 DeepSeek 官网的 Apple Silicon DMG。它使用文件名、ETag 和大小识别安装包。新包通过验签、插件检查和重打包后，默认分支上的工作流会自动在 [GitHub Releases](https://github.com/iBobbyTS/dsh-liquid-glass/releases) 发布临时签名的测试 DMG、上游元数据和 SHA-256 校验值。已发布的安装包会跳过构建。若官网版本与 `desktop/upstream.json` 的已支持版本不同，本次运行会报告版本并等待适配。
