@@ -14,6 +14,7 @@ const heroRow = `${chat} [class$="_heroWorkspaceRow"]`;
 const heroMenu = 'button[aria-haspopup="menu"]:not(:disabled)';
 const heroControl = `${heroRow} :is(${heroMenu}, button:is([data-forge-current-branch], [data-forge-base-branch]), [data-forge-worktree] label:not([data-disabled]))`;
 const selectedSession = '[data-slot="sidebar"] [data-row-key^="session:"][aria-selected="true"]';
+const sidebarRows = `body [data-slot="sidebar"] ${sidebarListRow}`;
 const currentSidebarEntry = `${sidebarEntry}:has(> button[aria-current="page"], :focus-visible)`;
 const activeSidebarControl = `${sidebarControls}:is([aria-current="page"], [aria-expanded="true"])`;
 const activeSidebarFooter = `${sidebarFooter}:is([aria-current="page"], [aria-expanded="true"])`;
@@ -22,7 +23,7 @@ const clearTargets = [
   glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true}),
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
-  glassTarget({selector: `body [data-slot="sidebar"] ${sidebarListRow}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}`, pane: 'sidebar', compact: true, hover: true}),
+  glassTarget({selector: `${sidebarRows}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}`, pane: 'sidebar', compact: true, hover: true}),
   glassTarget({selector: thinkingHeader, pane: 'chat'}),
   glassTarget({selector: `${previewBadge}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, pane: 'chat', compact: true}),
   glassTarget({selector: `${turnAction}, ${turnUsage}, ${heroControl}`, pane: 'chat', compact: true, hover: true}),
@@ -59,6 +60,10 @@ ${updateButton} {
   z-index: 2;
 }
 @media (hover: hover) {
+  ${sidebarRows}:where([data-dsh-native-hover="sidebar"] *):hover {
+    /* Chromium can keep :hover on a departed row during a scroll gesture. */
+    background-color: transparent !important;
+  }
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
       ${sidebarStart}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):hover {

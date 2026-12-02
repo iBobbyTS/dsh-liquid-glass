@@ -214,8 +214,11 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
         <button id="tool" class="test_panelRow" aria-expanded="true">Sidebar tool</button>
       </nav>
       <div id="current" data-row-key="session:current" aria-selected="true">Active session</div>
-      <div id="idle" data-row-key="session:idle" aria-selected="false">Inactive session</div>
-      <div id="workspace" data-row-key="workspace:idle">Workspace</div>
+      <div id="sidebar-scroll" style="height:48px;overflow:auto">
+        <div id="workspace" data-row-key="workspace:idle" aria-expanded="false" style="height:24px">Workspace</div>
+        <div id="idle" data-row-key="session:idle" aria-selected="false" style="height:24px">Inactive session</div>
+        <div style="height:24px"></div>
+      </div>
       <div class="test_settingsArea"><div class="test_triggerRow"><button id="update" class="test_indicator" aria-disabled="false">Update</button></div></div>
       <div data-slot="sidebar.footer.action"><button id="footer" aria-current="page">Footer</button></div>
     </aside><div class="test_centerCol" style="width:340px"><section>
@@ -281,21 +284,35 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   assert.deepEqual([...new Set(handoffs.map(({id}) => id))], ['idle', 'workspace', 'action', 'usage']);
   assert.deepEqual(handoffs.filter(({webAtEntry, native, oldRow}) => webAtEntry || !native || oldRow), [],
     'Native hover must take ownership during the input turn without Web glass or a departed row');
-  await hover('compression');
-  await poll(() => evaluate("!native('usage')"), 'Moving to compaction must release usage hover glass', chromium);
-  // Headless mouse dispatch can move the pointer without updating the CSS hover state.
   await cdp.call('DOM.enable');
   await cdp.call('CSS.enable');
   const {root} = await cdp.call('DOM.getDocument');
-  const {nodeId} = await cdp.call('DOM.querySelector', {nodeId: root.nodeId, selector: '#compression'});
-  await cdp.call('CSS.forcePseudoState', {nodeId, forcedPseudoClasses: ['hover']});
+  async function forceHover(selector, hovering) {
+    const {nodeId} = await cdp.call('DOM.querySelector', {nodeId: root.nodeId, selector});
+    await cdp.call('CSS.forcePseudoState', {nodeId, forcedPseudoClasses: hovering ? ['hover'] : []});
+  }
+  await hover('workspace');
+  await poll(() => evaluate("native('workspace') && !native('usage')"),
+    'Moving from usage to the workspace must switch native hover glass', chromium);
+  // Keep the old CSS hover style active while the list moves under a stationary pointer.
+  await forceHover('#workspace', true);
+  await evaluate("fixture('workspace').setAttribute('aria-expanded', 'true'); fixture('sidebar-scroll').scrollTop = 24");
+  await poll(() => evaluate("native('idle') && !native('workspace')"),
+    'Native hover glass must follow the row under the pointer during scrolling', chromium);
+  assert.ok(await evaluate("transparent(fixture('workspace'))"), 'The stale hover must not paint a solid fill');
+  await forceHover('#workspace', false);
+  await evaluate("fixture('sidebar-scroll').scrollTop = 0");
+
+  await hover('compression');
+  // Headless mouse dispatch can move the pointer without updating the CSS hover state.
+  await forceHover('#compression', true);
   assert.ok(await evaluate('clearCompaction()'), 'Expanded compaction must stay clear on hover');
   await evaluate("fixture('compression').setAttribute('aria-expanded', 'false')");
   assert.ok(await evaluate('clearCompaction()'), 'Collapsed compaction must stay clear on hover');
   await evaluate('focus(false)');
   await poll(() => evaluate("!native('current') && web('current')"), 'Blur must restore Web glass in the sidebar', chromium);
   assert.ok(await evaluate('clearCompaction()'), 'Compaction must stay clear when the window loses focus');
-  await cdp.call('CSS.forcePseudoState', {nodeId, forcedPseudoClasses: []});
+  await forceHover('#compression', false);
   await evaluate('focus(true)');
   await hover(null);
   await evaluate("fixture('chat-history').remove(); fixture('hero').closest('main').dataset.contentPhase = 'hero'");

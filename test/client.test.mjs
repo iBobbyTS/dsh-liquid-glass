@@ -86,8 +86,10 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.ok(targets.slice(0, -1).every(({material}) => material === 'clear'));
     assert.ok(targets.some(target => target.hover && target.pane === 'sidebar'));
     assert.ok(targets.some(target => target.hover && target.pane === 'chat'));
-    for (const {selector} of targets) {
-      assert.ok(style.props.children.includes(`:is(${selector}):not([data-dsh-native-glass])`));
+    for (const {selector, hover} of targets) {
+      assert.doesNotMatch(selector, /:hover/);
+      const webSelector = hover ? `:is(${selector}):hover` : selector;
+      assert.ok(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`));
     }
     assert.equal(bubble.props.selector, targets.at(-1).selector);
     assert.equal(materialSelect().props.value, bubbleMaterial);
