@@ -9,5 +9,9 @@ if (process.isMainFrame && location.protocol === 'dsh-app:' && location.hostname
     },
     updateGeometry: (frames, panes) => ipcRenderer.sendSync('dsh-glass-pilot:geometry', frames, panes),
     show: (frames, panes) => ipcRenderer.invoke('dsh-glass-pilot:show', frames, panes),
+    setPluginTabs: (tabs) => ipcRenderer.sendSync('dsh-glass-pilot:plugin-tabs', tabs),
+    onPluginTabSelected: (callback) => {
+      ipcRenderer.on('dsh-glass-pilot:plugin-tab-selected', (_event, key, index) => callback(key, index));
+    },
   });
 }

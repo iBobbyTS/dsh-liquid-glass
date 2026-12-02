@@ -115,9 +115,14 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     requestAnimationFrame(tick);
     new MutationObserver(() => handoffs.push([glass() ? 'native' : 'web', paintTurn]))
       .observe(button, {attributes: true, attributeFilter: ['data-dsh-native-glass']});
-    let focus;
+    let focus, selectPluginTab, nativePluginTabs, acceptPluginTabs = true;
     window.dshGlassPilot = {
       available: async () => true, focused: async () => true, onFocusChanged: fn => { focus = fn; },
+      onPluginTabSelected: fn => { selectPluginTab = fn; },
+      setPluginTabs: config => {
+        nativePluginTabs = acceptPluginTabs ? config : null;
+        return acceptPluginTabs && config !== null;
+      },
       show: async (frames, panes) => { calls.push(panes.length ? 'upload' : 'clear'); return frames.map(f => f.id); },
       updateGeometry: (frames, panes) => {
         calls.push(panes.length ? 'geometry' : 'clear');
@@ -152,6 +157,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   await poll(() => evaluate("!marked() && !glass() && calls.includes('clear')"), 'Disable did not release backdrop', chromium);
   await checkChatWindow(evaluate, chromium);
   await checkInteractiveSurfaces(cdp, evaluate, chromium);
+  await checkPluginTabs(evaluate, chromium);
 }
 
 async function checkChatWindow(evaluate, chromium) {
@@ -275,6 +281,50 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await hover('workspace');
   await poll(() => evaluate("web('workspace') && !native('workspace')"), 'Blur must restore hover-only Web glass', chromium);
   console.log('Verified native Clear target states, hover and Web handoff in both panes.');
+}
+
+async function checkPluginTabs(evaluate, chromium) {
+  await evaluate(`
+    document.body.innerHTML = '<section data-plugin-panel><div data-plugin-body style="height:120px;overflow:auto">' +
+      '<div data-plugin-bar><div data-plugin-header-part="tabs">' +
+      '<div role="tablist" style="display:flex;width:244px;padding:2px;border-radius:10px;background:rgb(60,46,76)">' +
+      '<span aria-hidden="true" style="border-radius:8px;background:rgb(50,50,53)"></span>' +
+      '<button role="tab" aria-selected="true">已安装</button><button role="tab" aria-selected="false">发现</button>' +
+      '</div></div></div><div style="height:300px"></div></div></section>';
+    style.dataset.dshPluginTabs = '';
+    const pluginTrack = document.querySelector('[data-plugin-panel] [role=tablist]');
+    const pluginBody = document.querySelector('[data-plugin-body]');
+    const pluginButtons = Array.from(pluginTrack.querySelectorAll('button'));
+    const nativeTrack = () => pluginTrack.hasAttribute('data-dsh-native-segments');
+    const stockTrack = () => !nativeTrack() && getComputedStyle(pluginTrack).backgroundColor === 'rgb(60, 46, 76)' &&
+      getComputedStyle(pluginTrack.querySelector('span')).backgroundColor === 'rgb(50, 50, 53)' &&
+      getComputedStyle(pluginTrack).backgroundImage === 'none' && getComputedStyle(pluginButtons[0]).opacity === '1';
+    pluginTrack.addEventListener('click', event => {
+      if (!pluginButtons.includes(event.target)) return;
+      for (const button of pluginButtons) button.setAttribute('aria-selected', String(button === event.target));
+    });
+  `);
+  assert.ok(await evaluate('stockTrack()'), 'The package must preserve the exact DSH tabs in Web mode');
+  await evaluate('focus(true)');
+  await poll(() => evaluate('nativeTrack() && nativePluginTabs?.selected === 0'), 'Native segmented control did not attach', chromium);
+  assert.deepEqual(await evaluate('nativePluginTabs.labels'), ['已安装', '发现']);
+  assert.deepEqual(await evaluate('(({trackRadius,selectedRadius,inset}) => [trackRadius,selectedRadius,inset])(nativePluginTabs)'), [10,8,2]);
+  await evaluate('pluginTrack.querySelector("span").style.borderRadius = "6px"');
+  await poll(() => evaluate('nativePluginTabs.selectedRadius === 6'), 'Native corners did not follow the DSH indicator style', chromium);
+  await evaluate('selectPluginTab(nativePluginTabs.key, 1)');
+  await poll(() => evaluate('nativePluginTabs?.selected === 1 && pluginButtons[1].getAttribute("aria-selected") === "true"'),
+    'Native selection did not update DSH', chromium);
+  await evaluate('pluginButtons[0].click()');
+  await poll(() => evaluate('nativePluginTabs?.selected === 0'), 'DSH selection did not update native control', chromium);
+  await evaluate('focus(false)');
+  await poll(() => evaluate('stockTrack() && nativePluginTabs === null'), 'Blur must restore unstyled DSH tabs', chromium);
+  await evaluate('acceptPluginTabs = false; focus(true)');
+  await poll(() => evaluate('stockTrack() && nativePluginTabs === null'), 'A rejected native control must leave DSH tabs intact', chromium);
+  await evaluate('acceptPluginTabs = true; focus(true)');
+  await poll(() => evaluate('nativeTrack()'), 'Native control did not restore after recovery', chromium);
+  await evaluate('pluginBody.scrollTop = 30');
+  await poll(() => evaluate('stockTrack() && nativePluginTabs === null'), 'Scrolling must restore the sticky DSH control', chromium);
+  console.log('Verified AppKit tab selection contract and stock DSH fallback.');
 }
 
 export async function checkStandalone(scratch, archive, manifest) {

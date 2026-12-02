@@ -22,6 +22,7 @@ try {
 }
 const rendererCode = readFileSync(new URL('./renderer.js', import.meta.url), 'utf8');
 const active = new WeakSet();
+const pluginTabs = new WeakMap();
 const empty = JSON.stringify({panes: [], regions: []});
 
 function isPrimary(url) {
@@ -48,6 +49,55 @@ function clear(window) {
     active.delete(window);
   }
 }
+
+function clearPluginTabs(window) {
+  if (pluginTabs.delete(window) && !window.isDestroyed()) {
+    addon.setPluginTabs(window.getNativeWindowHandle(), 'null');
+  }
+}
+
+ipcMain.on('dsh-glass-pilot:plugin-tabs', (event, tabs) => {
+  let attached = false;
+  let window;
+  try {
+    window = trustedWindow(event);
+    if (tabs === null || !window.isFocused() || !addon?.setPluginTabs) {
+      clearPluginTabs(window);
+      return;
+    }
+    const {key, labels, selected, dark, x, y, w, h, trackRadius, selectedRadius, inset} = tabs;
+    const zoom = event.sender.getZoomFactor();
+    const [width, height] = window.getContentSize();
+    if (!Number.isSafeInteger(key) || key < 1 || !Array.isArray(labels) || labels.length < 2 || labels.length > 8
+        || labels.some(label => typeof label !== 'string' || !label.trim() || label.length > 120)
+        || !Number.isInteger(selected) || selected < 0 || selected >= labels.length
+        || ![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w < 36 || h < 18
+        || ![trackRadius, selectedRadius, inset].every(value => Number.isFinite(value) && value >= 0)
+        || inset * 2 >= Math.min(w, h)
+        || (x + w) * zoom > width + 1 || (y + h) * zoom > height + 1) {
+      clearPluginTabs(window);
+      return;
+    }
+    if (pluginTabs.get(window) !== key) clearPluginTabs(window);
+    const config = {labels, selected, dark: dark === true, x: x * zoom, y: y * zoom, w: w * zoom, h: h * zoom,
+      trackRadius: trackRadius * zoom, selectedRadius: selectedRadius * zoom, inset: inset * zoom};
+    if (addon.setPluginTabs(window.getNativeWindowHandle(), JSON.stringify(config), index => {
+      if (pluginTabs.get(window) === key && !window.isDestroyed() && isPrimary(window.webContents.getURL())) {
+        window.webContents.send('dsh-glass-pilot:plugin-tab-selected', key, index);
+      }
+    })) {
+      pluginTabs.set(window, key);
+      attached = true;
+    } else {
+      clearPluginTabs(window);
+    }
+  } catch (error) {
+    if (window) clearPluginTabs(window);
+    console.warn('Native plugin tabs:', error.message);
+  } finally {
+    event.returnValue = attached;
+  }
+});
 
 ipcMain.handle('dsh-glass-pilot:available', (event) => Boolean(trustedWindow(event) && addon));
 ipcMain.handle('dsh-glass-pilot:focused', (event) => trustedWindow(event).isFocused());
@@ -112,17 +162,24 @@ app.on('browser-window-created', (_event, window) => {
     }
   };
   window.on('focus', () => publishFocus(true));
-  window.on('blur', () => publishFocus(false));
+  window.on('blur', () => {
+    publishFocus(false);
+    clearPluginTabs(window);
+  });
   contents.on('did-start-navigation', event => {
-    if (event.isMainFrame && !event.isSameDocument) clear(window);
+    if (event.isMainFrame && !event.isSameDocument) {
+      clearPluginTabs(window);
+      clear(window);
+    }
   });
   contents.on('dom-ready', () => {
     if (isPrimary(contents.getURL())) {
       void contents.executeJavaScript(rendererCode).catch(error => console.warn('Native glass UI:', error.message));
     }
   });
-  contents.on('render-process-gone', () => clear(window));
-  window.on('close', () => clear(window));
+  const clearWindow = () => { clearPluginTabs(window); clear(window); };
+  contents.on('render-process-gone', clearWindow);
+  window.on('close', clearWindow);
 });
 
 await import('../lib/main.js');

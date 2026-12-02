@@ -4,13 +4,15 @@
   const pluginSelector = 'style[data-dsh-liquid-glass]';
   const targetAttribute = 'data-dsh-native-targets';
   const nativeHoverAttribute = 'data-dsh-native-hover';
+  const nativeTabsAttribute = 'data-dsh-native-segments';
+  const pluginTabsSelector = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]) [data-plugin-header-part="tabs"] > [role="tablist"]';
   const paneSelectors = {
     sidebar: '[class$="_frame"] > [class$="_sidebarCol"]',
     chat: '[data-conversation-region="chat"][data-content-phase="active"]',
   };
   const effectAttributes = new Set([
     'data-dsh-native-glass', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
-    'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeHoverAttribute,
+    'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeHoverAttribute, nativeTabsAttribute,
   ]);
   let targetSource = null;
   let targets = [];
@@ -19,6 +21,12 @@
   const style = document.createElement('style');
   style.id = 'dsh-glass-pilot-style';
   style.textContent = `
+    [data-dsh-native-segments] { background: transparent !important; }
+    [data-dsh-native-segments] > * { opacity: 0 !important; }
+    [data-dsh-native-segments]:has(> [role="tab"]:focus-visible) {
+      outline: 2px solid var(--dsw-alias-label-primary, Highlight);
+      outline-offset: 2px;
+    }
     body [data-dsh-native-fill] { background-color: transparent !important; }
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
     [data-dsh-native-wallpaper="chat"]::before,
@@ -57,6 +65,8 @@
   let chatViewport = '';
   let pointerPosition;
   let pointerUpdateQueued = false;
+  let nativeTabs = null;
+  let tabsKey = 0;
   let resolutionQuery;
   let observedPixelRatio;
   const resize = new ResizeObserver(schedule);
@@ -78,6 +88,7 @@
       schedule();
       return;
     }
+    clearPluginTabs();
 
     // Only the material follows focus. Keep an installed theme wallpaper behind
     // Chromium across focus, occlusion and Space changes.
@@ -130,6 +141,55 @@
       if (frame) cancelAnimationFrame(frame);
       void update();
     });
+  }
+
+  function clearPluginTabs() {
+    if (!nativeTabs) return;
+    nativeTabs.element.removeAttribute(nativeTabsAttribute);
+    nativeTabs = null;
+    try { bridge.setPluginTabs(null); } catch { /* The original tab list is already visible. */ }
+  }
+
+  function syncPluginTabs(allowNative) {
+    if (!allowNative || !bridge.setPluginTabs || !document.querySelector(`${pluginSelector}[data-dsh-plugin-tabs]`)) {
+      clearPluginTabs();
+      return;
+    }
+    const element = document.querySelector(pluginTabsSelector);
+    const scroller = element?.closest('[data-plugin-body]');
+    const geometry = element && !(scroller?.scrollTop > 0) && visibleFrame(element, '', 'plugin-tabs', 'clear');
+    if (!geometry) {
+      clearPluginTabs();
+      return;
+    }
+    const {x, y, w, h, clip, dark, radius: trackRadius} = geometry;
+    if (x < clip.x || y < clip.y || x + w > clip.x + clip.w + 0.5 || y + h > clip.y + clip.h + 0.5) {
+      clearPluginTabs();
+      return;
+    }
+    const buttons = Array.from(element.querySelectorAll(':scope > button[role="tab"]'));
+    const indicator = element.querySelector(':scope > span[aria-hidden="true"]');
+    if (!indicator || buttons.length < 2 || buttons.some(button => button.matches(':disabled, [aria-disabled="true"]'))) {
+      clearPluginTabs();
+      return;
+    }
+    if (element !== nativeTabs?.element) clearPluginTabs();
+    const key = nativeTabs?.key ?? ++tabsKey;
+    const labels = buttons.map(button => button.textContent.trim());
+    const selected = buttons.findIndex(button => button.getAttribute('aria-selected') === 'true');
+    const selectedRadius = parseFloat(getComputedStyle(indicator).borderTopLeftRadius);
+    const inset = parseFloat(getComputedStyle(element).paddingTop);
+    const request = {key, labels, selected, dark, x, y, w, h, trackRadius, selectedRadius, inset};
+    const signature = JSON.stringify(request);
+    if (signature === nativeTabs?.signature) return;
+    try {
+      if (bridge.setPluginTabs(request)) {
+        nativeTabs = {element, key, signature};
+        element.setAttribute(nativeTabsAttribute, '');
+        return;
+      }
+    } catch { /* Restore the original control when the native side is unavailable. */ }
+    clearPluginTabs();
   }
 
   function hoveredElements() {
@@ -219,7 +279,7 @@
     const visibleLeft = Math.max(left, rect.left), visibleRight = Math.min(right, rect.right);
     const visibleTop = Math.max(top, rect.top), visibleBottom = Math.min(bottom, rect.bottom);
     if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return;
-    if (pane === 'sidebar') {
+    if (pane !== 'chat') {
       const middle = document.elementFromPoint((visibleLeft + visibleRight) / 2, (visibleTop + visibleBottom) / 2);
       if (!middle || !element.contains(middle)) return;
     }
@@ -367,9 +427,10 @@
     frame = 0;
     watchResolution();
     if (!enabled || waitingForWebPaint) return;
+    const allowNative = shouldUseNative();
+    syncPluginTabs(allowNative);
     if (pending) { dirty = true; return; }
     if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size && !chatWindows.size) return;
-    const allowNative = shouldUseNative();
     const roots = findPanes(allowNative);
     const hovered = allowNative ? hoveredElements() : [];
     const entries = new Map();
@@ -494,6 +555,7 @@
     } catch (error) {
       console.warn('Native glass unavailable:', error);
       enabled = false;
+      clearPluginTabs();
       synchronizeDecoration(new Set());
       markPanes([]);
       await afterPaint();
@@ -505,6 +567,11 @@
   }
 
   bridge.onFocusChanged(focusChanged);
+  bridge.onPluginTabSelected?.((key, index) => {
+    if (nativeTabs?.key !== key || !nativeTabs.element.isConnected || !shouldUseNative()) return;
+    const button = nativeTabs.element.querySelectorAll(':scope > button[role="tab"]').item(index);
+    if (button && !button.matches(':disabled, [aria-disabled="true"]')) button.click();
+  });
   const initialFocusVersion = focusVersion;
   void Promise.all([bridge.available(), bridge.focused()]).then(([available, initialFocus]) => {
     enabled = available;

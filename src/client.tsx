@@ -46,7 +46,7 @@ export function apply(ctx: ClientContext) {
     if (!enabled) return null;
     const {nativeTargets, css} = glassSurfaces(bubbleMaterial);
     return <>
-      <style data-dsh-liquid-glass="" data-dsh-native-targets={JSON.stringify(nativeTargets)}>
+      <style data-dsh-liquid-glass="" data-dsh-plugin-tabs="" data-dsh-native-targets={JSON.stringify(nativeTargets)}>
         {`:root { --dsh-glass-native-material: ${bubbleMaterial}; }\n` + css}
       </style>
       <BubbleRefraction selector={userBubble}/>
