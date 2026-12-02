@@ -80,7 +80,7 @@ bash desktop/build-pilot.sh "/Applications/DeepSeek Harness.app" "/absolute/path
 
 第三个参数可选，指定已构建的昔涟主题目录，便于并装对比。此命令编译 AppKit 模块、接入 Electron 桥接，并把插件嵌入 App。App 拿到单实例锁后加载内嵌插件，保留 Profile 中已有配置。
 
-支持原生时会自动启用，失焦或启用高对比度、减少透明度时会回退到 Web。「设置 → Liquid Glass」可选择用户气泡的 **Clear** 或 **Regular**，也可同时关闭 Web 和原生玻璃。
+支持原生时会自动启用。窗口失焦时控件材质回退到 Web，主题通过壁纸变量提供的侧栏背景继续由原生层绘制。开启高对比度或减少透明度时，背景和材质一起回退到 Web。「设置 → Liquid Glass」可选择用户气泡的 **Clear** 或 **Regular**，也可同时关闭 Web 和原生玻璃。
 
 使用隔离 Profile 和本地模拟模型时，从终端显式启动测试模式。
 

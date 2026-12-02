@@ -48,6 +48,10 @@
   const wallpaperCache = new Map();
   const ids = new WeakMap();
   const observed = new Set();
+  const chatWindows = new Map();
+  let refreshChatMembers = true;
+  let chatGeometry = new WeakMap();
+  let chatViewport = '';
   let resolutionQuery;
   let observedPixelRatio;
   const resize = new ResizeObserver(schedule);
@@ -70,9 +74,13 @@
       return;
     }
 
-    const needsHandoff = marked.length > 0 || waitingForWebPaint;
+    // Only the material follows focus. Keep an installed theme wallpaper behind
+    // Chromium across focus, occlusion and Space changes.
+    const retained = marked.filter(([element, , value]) => value === 'sidebar'
+      && element.isConnected && canKeepSidebarWallpaper(element));
+    const needsHandoff = retained.length !== marked.length || waitingForWebPaint;
     synchronizeDecoration(new Set());
-    markPanes([]);
+    markPanes(retained);
     if (!needsHandoff) {
       schedule();
       return;
@@ -94,7 +102,50 @@
   }
 
   function schedule() {
+    chatGeometry = new WeakMap();
+    queueUpdate();
+  }
+
+  function queueUpdate() {
     if (!frame) frame = requestAnimationFrame(update);
+  }
+
+  // Register membership when the DOM changes. Scroll updates measure only
+  // intersecting targets and up to five neighbours in either direction.
+  function chatWindow(root, selector) {
+    let group = chatWindows.get(selector);
+    if (!group) {
+      const visible = new Set();
+      const observer = new IntersectionObserver(changes => {
+        for (const {target, isIntersecting} of changes) {
+          if (isIntersecting && group.indices.has(target)) visible.add(target);
+          else visible.delete(target);
+        }
+        schedule();
+      });
+      group = {root: null, elements: [], indices: new Map(), visible, observer};
+      chatWindows.set(selector, group);
+    }
+    if (refreshChatMembers || root !== group.root) {
+      const elements = Array.from(root.querySelectorAll(selector));
+      const indices = new Map(elements.map((element, i) => [element, i]));
+      for (const element of group.elements) {
+        if (!indices.has(element)) {
+          group.observer.unobserve(element);
+          group.visible.delete(element);
+        }
+      }
+      for (const element of elements) {
+        if (!group.indices.has(element)) group.observer.observe(element);
+      }
+      Object.assign(group, {root, elements, indices});
+    }
+    const positions = new Set();
+    for (const element of group.visible) {
+      const i = group.indices.get(element);
+      for (let n = Math.max(0, i - 5); n <= Math.min(group.elements.length - 1, i + 5); n++) positions.add(n);
+    }
+    return Array.from(positions).sort((a, b) => a - b).map(n => group.elements[n]);
   }
 
   function visibleFrame(element, id, pane, material) {
@@ -157,10 +208,17 @@
     return /url\("([^"]+)"\)/.exec(value)?.[1] ?? '';
   }
 
-  function findPanes() {
+  function canKeepSidebarWallpaper(element) {
+    return enabled && !accessibility.matches && targets.some(rule => rule.pane === 'sidebar')
+      && Boolean(wallpaperUrl(getComputedStyle(element).getPropertyValue('--dsh-glass-sidebar-picture')));
+  }
+
+  function findPanes(allowGlass) {
     const roots = new Map();
     for (const {pane} of targets) {
-      if (!roots.has(pane)) roots.set(pane, document.querySelector(paneSelectors[pane]));
+      if (roots.has(pane) || (!allowGlass && pane !== 'sidebar')) continue;
+      const element = document.querySelector(paneSelectors[pane]);
+      if (element && (allowGlass || canKeepSidebarWallpaper(element))) roots.set(pane, element);
     }
     return roots;
   }
@@ -189,6 +247,7 @@
       const pixelHeight = image ? Math.max(1, Math.round(h * scale)) : 1;
       const key = JSON.stringify([pixelWidth, pixelHeight, fill, image, tint, filter]);
       specs.push({id, x, y, w, h, key, pixelWidth, pixelHeight, fill, image, tint, filter});
+      return true;
     }
     const chat = roots.get('chat');
     const center = chat?.closest('[class$="_centerCol"]');
@@ -206,10 +265,10 @@
     const sidebar = roots.get('sidebar');
     if (sidebar) {
       const css = getComputedStyle(sidebar);
-      add('sidebar', sidebar, css.getPropertyValue('--dsw-specific-sidebar-fill').trim(),
+      const visible = add('sidebar', sidebar, css.getPropertyValue('--dsw-specific-sidebar-fill').trim(),
         wallpaperUrl(css.getPropertyValue('--dsh-glass-sidebar-picture')),
         css.getPropertyValue('--dsh-glass-sidebar-scrim').trim());
-      marks.push([sidebar, 'data-dsh-native-wallpaper', 'sidebar']);
+      if (visible) marks.push([sidebar, 'data-dsh-native-wallpaper', 'sidebar']);
     }
     return {specs, marks};
   }
@@ -265,26 +324,48 @@
     watchResolution();
     if (!enabled || waitingForWebPaint) return;
     if (pending) { dirty = true; return; }
-    if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size) return;
+    if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size && !chatWindows.size) return;
     const allowNative = shouldUseNative();
-    const roots = allowNative ? findPanes() : new Map();
+    const roots = findPanes(allowNative);
     const entries = new Map();
-    for (const {selector, pane, material} of targets) {
-      for (const element of roots.get(pane)?.querySelectorAll(selector) ?? []) {
+    const activeChatRules = new Set();
+    for (const {selector, pane, material} of allowNative ? targets : []) {
+      const root = roots.get(pane);
+      if (!root) continue;
+      if (pane === 'chat') activeChatRules.add(selector);
+      const candidates = pane === 'chat' ? chatWindow(root, selector) : root.querySelectorAll(selector);
+      for (const element of candidates) {
         if (!ids.has(element)) ids.set(element, `region-${++count}`);
         const id = ids.get(element);
         if (!entries.has(id)) entries.set(id, {element, pane, material});
       }
     }
+    for (const [selector, group] of chatWindows) {
+      if (!activeChatRules.has(selector)) {
+        group.observer.disconnect();
+        chatWindows.delete(selector);
+      }
+    }
+    refreshChatMembers = false;
     const elements = new Set(Array.from(entries.values(), ({element}) => element));
     for (const element of observed) if (!elements.has(element)) { resize.unobserve(element); observed.delete(element); }
     for (const element of elements) if (!observed.has(element)) { resize.observe(element); observed.add(element); }
     const {specs, marks} = describePanes(roots);
     const paneIds = new Set(specs.map(({id}) => id));
+    const viewport = paneSignature(specs.filter(spec => spec.id !== 'sidebar'));
+    if (viewport !== chatViewport) {
+      chatGeometry = new WeakMap();
+      chatViewport = viewport;
+    }
     const frames = [];
     for (const [id, {element, pane, material}] of entries) {
       if (!paneIds.has(pane)) continue;
-      const bounds = visibleFrame(element, id, pane, material);
+      let bounds;
+      if (pane === 'chat' && chatGeometry.has(element)) bounds = chatGeometry.get(element);
+      else {
+        bounds = visibleFrame(element, id, pane, material);
+        if (pane === 'chat') chatGeometry.set(element, bounds);
+      }
       if (bounds) frames.push(bounds);
       if (frames.length === 20) break;
     }
@@ -299,7 +380,7 @@
       // make Web paint transparent only after the native backdrop is installed.
       markPanes(marked.filter(([element, attribute]) =>
         marks.some(([nextElement, nextAttribute]) => element === nextElement && attribute === nextAttribute)));
-      if (!allowNative) {
+      if (!specs.length) {
         synchronizeDecoration(new Set());
         if (installedPanes.size) {
           await bridge.show([], []);
@@ -322,7 +403,7 @@
           id,x,y,w,h,
           png: installedPanes.get(id) === key ? null : await paint({id,key,...colors}),
         })));
-        if (version !== presentationVersion || !shouldUseNative()) {
+        if (version !== presentationVersion) {
           dirty = true;
           return;
         }
@@ -333,7 +414,7 @@
       // the compositor to present them before dropping the Web background.
       if (marks.some(([element, attribute]) => !marked.some(([node, name]) => node === element && name === attribute))) {
         await afterPaint();
-        const current = describePanes(findPanes());
+        const current = describePanes(findPanes(allowNative));
         if (marks.some(([element, attribute]) => !current.marks.some(([node, name]) => node === element && name === attribute))
             || backdrop !== paneSignature(current.specs)) {
           dirty = true;
@@ -353,7 +434,7 @@
         }
       }
       synchronizeDecoration(active);
-      if (shouldUseNative()) markPanes(marks);
+      markPanes(marks);
     } catch (error) {
       console.warn('Native glass unavailable:', error);
       enabled = false;
@@ -378,7 +459,10 @@
   document.addEventListener('visibilitychange', presentationChanged);
   window.addEventListener('resize', schedule);
   watchResolution();
-  document.addEventListener('scroll', schedule, { capture: true, passive: true });
+  document.addEventListener('scroll', ({target}) => {
+    if (target instanceof Element && target.closest(paneSelectors.sidebar)) queueUpdate();
+    else schedule();
+  }, {capture: true, passive: true});
   function parseTargets(source) {
     if (!source || source.length > 16_384) return [];
     try {
@@ -398,12 +482,21 @@
   function pluginChanged(records = []) {
     const next = document.querySelector(pluginSelector)?.getAttribute(targetAttribute) ?? null;
     if (next !== targetSource) {
+      refreshChatMembers = true;
       targetSource = next;
       targets = parseTargets(next);
       presentationChanged();
       return;
     }
-    if (targets.length && records.some(record => !effectAttributes.has(record.attributeName))) schedule();
+    const relevant = records.filter(record => !effectAttributes.has(record.attributeName));
+    if (!targets.length || !relevant.length) return;
+    const sidebar = document.querySelector(paneSelectors.sidebar);
+    if (sidebar && relevant.every(record => sidebar.contains(record.target))) {
+      queueUpdate();
+    } else {
+      refreshChatMembers = true;
+      schedule();
+    }
   }
   const mutations = new MutationObserver(pluginChanged);
   const mutationOptions = {subtree: true, childList: true, characterData: true, attributes: true};

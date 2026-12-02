@@ -86,6 +86,80 @@ async function devTools(url) {
   };
 }
 
+// Exercise the shipped renderer and its IPC contract in an isolated browser document.
+async function checkSidebarWallpaper(cdp, chromium, renderer) {
+  const html = `<style data-dsh-liquid-glass></style>
+    <div class="test_frame"><aside class="test_sidebarCol" style="height:80px">
+      <button>New session</button></aside></div>`;
+  await cdp.call('Page.navigate', {url: 'data:text/html,' + encodeURIComponent(html)});
+  async function evaluate(expression) {
+    const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true});
+    assert.ok(!exceptionDetails, exceptionDetails?.exception?.description);
+    return result.value;
+  }
+  await poll(() => evaluate('!!document.querySelector(".test_sidebarCol")'), 'Missing sidebar fixture', chromium);
+  await evaluate(`
+    const sidebar = document.querySelector('aside'), button = sidebar.querySelector('button');
+    const style = document.querySelector('style'), calls = [];
+    const rules = JSON.stringify([{selector:'button', pane:'sidebar', material:'clear'}]);
+    style.dataset.dshNativeTargets = rules;
+    sidebar.style.setProperty('--dsh-glass-sidebar-picture', 'url("' + document.createElement('canvas').toDataURL() + '")');
+    const marked = () => sidebar.hasAttribute('data-dsh-native-wallpaper');
+    const glass = () => button.hasAttribute('data-dsh-native-glass');
+    const updates = new MutationObserver(records => calls.push(...records.map(() => 'marker')));
+    let focus;
+    window.dshGlassPilot = {
+      available: async () => true, focused: async () => true, onFocusChanged: fn => { focus = fn; },
+      show: async (frames, panes) => { calls.push(panes.length ? 'upload' : 'clear'); return frames.map(f => f.id); },
+      updateGeometry: (frames, panes) => {
+        calls.push(panes.length ? 'geometry' : 'clear');
+        return {ok:true, ids:frames.map(f => f.id)};
+      }
+    };
+  `);
+  await evaluate(renderer);
+  await poll(() => evaluate('marked() && glass()'), 'Failed to install sidebar wallpaper', chromium);
+  await evaluate("calls.length = 0; updates.observe(sidebar,{attributes:true, attributeFilter:['data-dsh-native-wallpaper']}); focus(false)");
+  await poll(() => evaluate("!glass() && calls.includes('geometry')"), 'Glass did not release on blur', chromium);
+  await evaluate('focus(true)');
+  await poll(() => evaluate('glass()'), 'Glass did not return on focus', chromium);
+  assert.deepEqual(await evaluate("calls.filter(call => call !== 'geometry')"), [],
+    'Focus changes must preserve the installed wallpaper and its DOM marker');
+  await evaluate("style.dataset.dshNativeTargets = '[]'");
+  await poll(() => evaluate("!marked() && !glass() && calls.includes('clear')"), 'Disable did not release backdrop', chromium);
+  await checkChatWindow(evaluate, chromium);
+}
+
+async function checkChatWindow(evaluate, chromium) {
+  await evaluate(`
+    const center = document.createElement('div');
+    center.className = 'test_centerCol';
+    center.innerHTML = '<section><div data-conversation-region="chat" data-content-phase="active"></div></section>';
+    document.body.append(center);
+    const chat = center.querySelector('[data-conversation-region]');
+    chat.style.cssText = 'height:100px;overflow:auto';
+    const measured = new Set();
+    const bubbles = Array.from({length:200}, (_, i) => {
+      const bubble = document.createElement('div');
+      bubble.dataset.bubble = '';
+      bubble.style.height = '20px';
+      bubble.getBoundingClientRect = () => {
+        measured.add(i);
+        return Element.prototype.getBoundingClientRect.call(bubble);
+      };
+      chat.append(bubble);
+      return bubble;
+    });
+    style.dataset.dshNativeTargets = JSON.stringify([{selector:'[data-bubble]', pane:'chat', material:'clear'}]);
+  `);
+  await poll(() => evaluate("bubbles[0].hasAttribute('data-dsh-native-glass')"), 'Missing first visible bubble', chromium);
+  assert.ok(await evaluate('Math.max(...measured) <= 10'), 'Measured distant chat history on mount');
+  await evaluate('chat.scrollTop = 2000');
+  await poll(() => evaluate("bubbles[100].hasAttribute('data-dsh-native-glass') && !bubbles[0].hasAttribute('data-dsh-native-glass')"),
+    'Native glass did not follow a jump to the middle of the conversation', chromium);
+  assert.ok(await evaluate('!measured.has(60) && !measured.has(160)'), 'Measured unrelated history during a scroll jump');
+}
+
 export async function checkStandalone(scratch, archive, manifest) {
   assert.equal(process.platform, 'darwin', 'Standalone installation check requires macOS with the official DSH Desktop and Chrome');
   const app = resolve(process.env.DSH_GLASS_STOCK_APP || '/Applications/DeepSeek Harness.app');
@@ -163,6 +237,8 @@ export async function checkStandalone(scratch, archive, manifest) {
       return result?.value === true;
     }, 'Standalone Client did not mount on the real DSH web page', chromium);
     console.log('The real DSH Client rendered the standalone Liquid Glass surface without the native bridge.');
+    const renderer = readFileSync(join(profile, 'node_modules', manifest.name, 'desktop/renderer.js'), 'utf8');
+    await checkSidebarWallpaper(cdp, chromium, renderer);
   } catch (error) {
     for (const log of [hostLog, chromeLog]) {
       try { console.error(readFileSync(log, 'utf8').slice(-2500).replace(/token=[^&\s]+/g, 'token=[redacted]')); }

@@ -3,7 +3,9 @@ import React, {useEffect, useId, useRef, useState} from 'react';
 import {createDisplacementMap, RefractionFilters, supportsDesktopRefraction, type Lens} from './glass-refraction';
 import {sidebarStart, sidebarEntry, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
-const targets = [sidebarStart, sidebarEntry, sidebarControls, sidebarFooter, sidebarListRow, updateButton].join(', ');
+const selectedSession = '[data-row-key^="session:"][aria-selected="true"]';
+const sessionOrWorkspace = `:is(${sidebarListRow}, ${selectedSession})`;
+const targets = [sidebarStart, sidebarEntry, sidebarControls, sidebarFooter, selectedSession, updateButton].join(', ');
 const lensAttribute = 'data-dsh-sidebar-lens';
 
 export function SidebarRefraction() {
@@ -18,7 +20,7 @@ export function SidebarRefraction() {
     const sidebar = root;
 
     const observed = new Set<Element>();
-    let hoveredRow: Element | null = null;
+    let hoveredRow = sidebar.querySelector(`${sessionOrWorkspace}:hover`);
     let active = new Map<string, Lens>();
     const resize = new ResizeObserver(updateLenses);
 
@@ -49,8 +51,9 @@ export function SidebarRefraction() {
       active = next;
     }
 
+    let fixedButtons = new Set<Element>();
     function syncButtons() {
-      const buttons = new Set(Array.from(sidebar.querySelectorAll(targets)));
+      const buttons = new Set(fixedButtons);
       if (hoveredRow?.matches(sidebarListRow) && sidebar.contains(hoveredRow)) buttons.add(hoveredRow);
       for (const button of observed) {
         if (buttons.has(button)) continue;
@@ -68,7 +71,7 @@ export function SidebarRefraction() {
 
     // Keep displacement maps off idle rows in long or virtualized lists.
     function trackRow(target: EventTarget | null) {
-      const next = target instanceof Element ? target.closest(sidebarListRow) : null;
+      const next = target instanceof Element ? target.closest(sessionOrWorkspace) : null;
       if (next === hoveredRow) return;
       hoveredRow = next;
       syncButtons();
@@ -78,12 +81,16 @@ export function SidebarRefraction() {
     sidebar.addEventListener('pointerover', onPointerOver);
     sidebar.addEventListener('pointerout', onPointerOut);
 
+    function refreshTargets() {
+      fixedButtons = new Set(sidebar.querySelectorAll(targets));
+      syncButtons();
+    }
     const mutations = new MutationObserver(records => {
-      if (records.some(record => !marker.current?.contains(record.target))) syncButtons();
+      if (records.some(record => !marker.current?.contains(record.target))) refreshTargets();
     });
     mutations.observe(sidebar, {childList: true, subtree: true, attributes: true,
       attributeFilter: ['class', 'disabled', 'aria-disabled', 'aria-selected', 'data-row-key', 'href', 'role']});
-    syncButtons();
+    refreshTargets();
     return () => {
       sidebar.removeEventListener('pointerover', onPointerOver);
       sidebar.removeEventListener('pointerout', onPointerOut);
