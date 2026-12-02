@@ -1,20 +1,23 @@
 import type {Material} from './preferences';
 
-export function glassTarget({selector, pane, material = 'clear', compact}: {
+export function glassTarget({selector, pane, material = 'clear', compact, hover = false}: {
   selector: string;
   pane: 'sidebar' | 'chat';
   material?: Material;
   compact?: boolean;
+  hover?: boolean;
 }) {
+  const activeSelector = hover ? `:is(${selector}):hover` : selector;
+  const nativeHover = hover ? `:not(:where([data-dsh-native-hover="${pane}"] *))` : '';
+  const webCss = glassSurface(`:is(${activeSelector}):not([data-dsh-native-glass])${nativeHover}`, {compact});
   return {
-    native: {selector, pane, material},
-    webCss: glassSurface(selector, {compact}),
+    native: {selector: activeSelector, pane, material, ...(hover ? {hover} : {})},
+    webCss: hover ? `@media (hover: hover) {${webCss}}` : webCss,
   };
 }
 
 // Important declarations in this layer take precedence over unlayered host and theme rules.
-export function glassSurface(selector: string, {compact = false} = {}) {
-  const surface = `:is(${selector}):not([data-dsh-native-glass])`;
+function glassSurface(surface: string, {compact = false} = {}) {
   const blur = compact ? '6px' : '10px';
   const opacity = compact ? '28%' : '56%';
   const shadow = compact ? '0 1px 4px' : '0 4px 16px';

@@ -151,6 +151,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   await evaluate("style.dataset.dshNativeTargets = '[]'");
   await poll(() => evaluate("!marked() && !glass() && calls.includes('clear')"), 'Disable did not release backdrop', chromium);
   await checkChatWindow(evaluate, chromium);
+  await checkInteractiveSurfaces(cdp, evaluate, chromium);
 }
 
 async function checkChatWindow(evaluate, chromium) {
@@ -173,7 +174,7 @@ async function checkChatWindow(evaluate, chromium) {
       chat.append(bubble);
       return bubble;
     });
-    style.dataset.dshNativeTargets = JSON.stringify(rules.filter(rule => rule.pane === 'chat'));
+    style.dataset.dshNativeTargets = JSON.stringify(rules.filter(rule => rule.selector.endsWith('[data-message-bubble]')));
   `);
   await poll(() => evaluate("bubbles[0].hasAttribute('data-dsh-native-glass')"), 'Missing first visible bubble', chromium);
   assert.ok(await evaluate('Math.max(...measured) <= 10'), 'Measured distant chat history on mount');
@@ -181,6 +182,99 @@ async function checkChatWindow(evaluate, chromium) {
   await poll(() => evaluate("bubbles[100].hasAttribute('data-dsh-native-glass') && !bubbles[0].hasAttribute('data-dsh-native-glass')"),
     'Native glass did not follow a jump to the middle of the conversation', chromium);
   assert.ok(await evaluate('!measured.has(60) && !measured.has(160)'), 'Measured unrelated history during a scroll jump');
+}
+
+async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
+  const html = `<div class="test_frame" style="display:flex;gap:16px">
+    <aside class="test_sidebarCol" data-slot="sidebar" style="width:160px">
+      <nav class="test_panelList">
+        <div id="nav" class="test_panelEntry"><button aria-current="page">Navigation</button></div>
+        <button id="tool" class="test_panelRow" aria-expanded="true">Sidebar tool</button>
+      </nav>
+      <div id="current" data-row-key="session:current" aria-selected="true">Active session</div>
+      <div id="idle" data-row-key="session:idle" aria-selected="false">Inactive session</div>
+      <div id="workspace" data-row-key="workspace:idle">Workspace</div>
+      <div class="test_settingsArea"><div class="test_triggerRow"><button id="update" class="test_indicator" aria-disabled="false">Update</button></div></div>
+      <div data-slot="sidebar.footer.action"><button id="footer" aria-current="page">Footer</button></div>
+    </aside><div class="test_centerCol" style="width:340px"><section>
+      <main data-conversation-region="chat" data-content-phase="active">
+        <div id="chat-history">
+          <div data-variant="think" data-expanded><div data-open><div id="thinking" data-disclosure-header>Thinking</div></div></div>
+          <button id="compression" aria-expanded="true"><span data-compaction-disclosure>Compaction</span></button>
+          <div class="test_titleGroup"><span id="preview" class="test_previewBadge">Preview</span></div>
+          <div data-turn-tail><div data-clock="end">
+            <button id="action">Turn action</button>
+            <div class="test_endInfo"><button id="usage" aria-haspopup="dialog" aria-expanded="true">Usage</button></div>
+          </div></div>
+        </div>
+        <div data-conversation-scroll style="overflow:auto;height:140px">
+          <div data-composer-seat style="padding-top:60px">
+            <div class="test_heroWorkspaceRow"><button id="hero" aria-haspopup="menu" aria-expanded="false">Hero workspace</button></div>
+          </div>
+        </div>
+      </main>
+    </section></div></div>`;
+  await evaluate(`
+    document.body.innerHTML = ${JSON.stringify(html)};
+    style.dataset.dshNativeTargets = JSON.stringify(rules);
+    const fixture = id => document.getElementById(id);
+    const native = id => fixture(id).hasAttribute('data-dsh-native-glass');
+    const web = id => getComputedStyle(fixture(id)).backgroundImage.includes('radial-gradient');
+    const pointerHandoffs = [];
+    document.addEventListener('pointerover', event => {
+      const id = event.target.closest('#idle, #workspace, #action, #usage')?.id;
+      if (!id) return;
+      const webAtEntry = web(id);
+      queueMicrotask(() => pointerHandoffs.push({id, webAtEntry, native: native(id), oldRow: id === 'workspace' && native('idle')}));
+    });
+  `);
+  async function hover(id) {
+    const {x, y} = id === null ? {x: 1, y: 1} : await evaluate(`(() => {
+      const rect = fixture(${JSON.stringify(id)}).getBoundingClientRect();
+      return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+    })()`);
+    await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  }
+  await hover(null);
+  await poll(() => evaluate("['nav', 'tool', 'current', 'update', 'footer', 'thinking', 'compression', 'preview', 'usage'].every(native)"),
+    'Selected, expanded or persistent glass did not reach the bridge', chromium);
+  assert.equal(await evaluate("['idle', 'workspace', 'action', 'hero'].some(id => native(id) || web(id))"), false,
+    'Idle controls must have neither native nor Web glass');
+  for (const id of ['idle', 'workspace', 'action']) {
+    await hover(id);
+    await poll(() => evaluate(`native(${JSON.stringify(id)})`), `Missing native hover glass for ${id}`, chromium);
+  }
+  assert.ok(await evaluate("native('current') && !native('idle') && !native('workspace')"));
+  await evaluate("fixture('usage').setAttribute('aria-expanded', 'false'); fixture('compression').setAttribute('aria-expanded', 'false')");
+  await poll(() => evaluate("!native('usage') && !native('compression')"), 'Closing disclosures must clear their idle native glass', chromium);
+  await hover('usage');
+  await poll(() => evaluate("native('usage')"), 'Missing native hover for the closed usage button', chromium);
+  const handoffs = await evaluate('pointerHandoffs');
+  assert.deepEqual([...new Set(handoffs.map(({id}) => id))], ['idle', 'workspace', 'action', 'usage']);
+  assert.deepEqual(handoffs.filter(({webAtEntry, native, oldRow}) => webAtEntry || !native || oldRow), [],
+    'Native hover must take ownership during the input turn without Web glass or a departed row');
+  await hover('compression');
+  await poll(() => evaluate("native('compression') && !native('action')"), 'Collapsed compaction must still respond to hover', chromium);
+  await hover(null);
+  await evaluate("fixture('chat-history').remove(); fixture('hero').closest('main').dataset.contentPhase = 'hero'");
+  await hover('hero');
+  await poll(() => evaluate("native('hero')"), 'Missing native glass inside the hero composer seat', chromium);
+  await evaluate(`
+    let heroGlassRemoved = false;
+    new MutationObserver(records => { heroGlassRemoved ||= records.some(record => record.oldValue !== null); })
+      .observe(fixture('hero'), {attributes: true, attributeOldValue: true, attributeFilter: ['data-dsh-native-glass']});
+    fixture('hero').setAttribute('aria-expanded', 'true');
+  `);
+  await hover(null);
+  await cdp.call('Runtime.evaluate', {expression: 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))', awaitPromise: true});
+  await poll(() => evaluate("native('hero')"), 'An open hero menu must retain glass without hover', chromium);
+  assert.equal(await evaluate('heroGlassRemoved'), false, 'Changing from hovered to expanded must keep native glass');
+  await evaluate('focus(false)');
+  await poll(() => evaluate("!native('hero') && web('hero') && !native('current') && web('current')"),
+    'Blur must restore Web glass in both panes', chromium);
+  await hover('workspace');
+  await poll(() => evaluate("web('workspace') && !native('workspace')"), 'Blur must restore hover-only Web glass', chromium);
+  console.log('Verified native Clear target states, hover and Web handoff in both panes.');
 }
 
 export async function checkStandalone(scratch, archive, manifest) {

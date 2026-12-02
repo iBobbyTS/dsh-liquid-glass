@@ -77,14 +77,19 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.equal(style.type, 'style');
     assert.equal(style.props['data-dsh-liquid-glass'], '');
     const targets = JSON.parse(style.props['data-dsh-native-targets']);
-    assert.deepEqual(targets, [
-      {selector: 'button[class$="_newSession"][aria-label]:has([class*="_newSessionLabel"])', pane: 'sidebar', material: 'clear'},
-      {selector: '[data-conversation-region="chat"] [data-message-bubble]', pane: 'chat', material: bubbleMaterial},
-    ]);
+    assert.deepEqual(targets[0], {
+      selector: 'button[class$="_newSession"][aria-label]:has([class*="_newSessionLabel"])', pane: 'sidebar', material: 'clear',
+    });
+    assert.deepEqual(targets.at(-1), {
+      selector: '[data-conversation-region="chat"] [data-message-bubble]', pane: 'chat', material: bubbleMaterial,
+    });
+    assert.ok(targets.slice(0, -1).every(({material}) => material === 'clear'));
+    assert.ok(targets.some(target => target.hover && target.pane === 'sidebar'));
+    assert.ok(targets.some(target => target.hover && target.pane === 'chat'));
     for (const {selector} of targets) {
       assert.ok(style.props.children.includes(`:is(${selector}):not([data-dsh-native-glass])`));
     }
-    assert.equal(bubble.props.selector, targets[1].selector);
+    assert.equal(bubble.props.selector, targets.at(-1).selector);
     assert.equal(materialSelect().props.value, bubbleMaterial);
     assert.ok(bubble);
     assert.ok(sidebar());

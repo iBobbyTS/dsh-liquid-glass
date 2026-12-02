@@ -3,17 +3,19 @@
   if (!bridge || document.getElementById('dsh-glass-pilot-style')) return;
   const pluginSelector = 'style[data-dsh-liquid-glass]';
   const targetAttribute = 'data-dsh-native-targets';
+  const nativeHoverAttribute = 'data-dsh-native-hover';
   const paneSelectors = {
     sidebar: '[class$="_frame"] > [class$="_sidebarCol"]',
     chat: '[data-conversation-region="chat"][data-content-phase="active"]',
   };
   const effectAttributes = new Set([
     'data-dsh-native-glass', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
-    'data-dsh-bubble-lens', 'data-dsh-sidebar-lens',
+    'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeHoverAttribute,
   ]);
   let targetSource = null;
   let targets = [];
   const accessibility = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)');
+  const hoverMedia = matchMedia('(hover: hover)');
   const style = document.createElement('style');
   style.id = 'dsh-glass-pilot-style';
   style.textContent = `
@@ -53,6 +55,8 @@
   let refreshChatMembers = true;
   let chatGeometry = new WeakMap();
   let chatViewport = '';
+  let pointerPosition;
+  let pointerUpdateQueued = false;
   let resolutionQuery;
   let observedPixelRatio;
   const resize = new ResizeObserver(schedule);
@@ -77,7 +81,7 @@
 
     // Only the material follows focus. Keep an installed theme wallpaper behind
     // Chromium across focus, occlusion and Space changes.
-    const retained = marked.filter(([element, , value]) => value === 'sidebar'
+    const retained = marked.filter(([element, attribute, value]) => attribute === 'data-dsh-native-wallpaper' && value === 'sidebar'
       && element.isConnected && canKeepSidebarWallpaper(element));
     const needsHandoff = decorated.size > 0 || retained.length !== marked.length || waitingForWebPaint;
     synchronizeDecoration(new Set());
@@ -99,6 +103,7 @@
   function focusChanged(value) {
     ++focusVersion;
     focused = value;
+    pointerPosition = undefined;
     presentationChanged();
   }
 
@@ -109,6 +114,34 @@
 
   function queueUpdate() {
     if (!frame) frame = requestAnimationFrame(update);
+  }
+
+  function updatePointer() {
+    if (!shouldUseNative() || !hoverMedia.matches || pointerUpdateQueued) return;
+    if (!marked.some(([, attribute]) => attribute === nativeHoverAttribute)) {
+      queueUpdate();
+      return;
+    }
+    // Handoff inside this input turn so Chromium and AppKit can paint the same hover state.
+    pointerUpdateQueued = true;
+    queueMicrotask(() => {
+      pointerUpdateQueued = false;
+      if (!shouldUseNative()) return;
+      if (frame) cancelAnimationFrame(frame);
+      void update();
+    });
+  }
+
+  function hoveredElements() {
+    if (!hoverMedia.matches || !targets.some(rule => rule.hover)) return [];
+    // Use hit testing so scroll can change the hovered row without a mouse move.
+    if (pointerPosition === null) return [];
+    if (!pointerPosition) return document.documentElement.matches(':hover') ? Array.from(document.querySelectorAll(':hover')) : [];
+    const elements = [];
+    for (let element = document.elementFromPoint(...pointerPosition); element; element = element.parentElement) {
+      elements.push(element);
+    }
+    return elements;
   }
 
   // Register membership when the DOM changes. Scroll updates measure only
@@ -137,7 +170,11 @@
         }
       }
       for (const element of elements) {
-        if (!group.indices.has(element)) group.observer.observe(element);
+        if (!group.indices.has(element)) {
+          // Keep an already drawn hover target through its first observation as an expanded target.
+          if (decorated.has(element)) group.visible.add(element);
+          group.observer.observe(element);
+        }
       }
       Object.assign(group, {root, elements, indices});
     }
@@ -173,7 +210,7 @@
       }
       if (pane === 'chat' && parent.hasAttribute('data-conversation-scroll')) {
         const seat = parent.querySelector('[data-composer-seat]');
-        if (seat) {
+        if (seat && !seat.contains(element)) {
           // The next 36 CSS pixels are the host's translucent composer fade.
           bottom = Math.min(bottom, seat.getBoundingClientRect().top + 36);
         }
@@ -218,7 +255,8 @@
     const roots = new Map();
     for (const {pane} of targets) {
       if (roots.has(pane) || (!allowGlass && pane !== 'sidebar')) continue;
-      const element = document.querySelector(paneSelectors[pane]);
+      const element = document.querySelector(paneSelectors[pane]) ?? (pane === 'chat'
+        ? document.querySelector('[data-conversation-region="chat"][data-content-phase="hero"]') : null);
       if (element && (allowGlass || canKeepSidebarWallpaper(element))) roots.set(pane, element);
     }
     return roots;
@@ -234,7 +272,7 @@
     observedPixelRatio = pixelRatio;
   }
 
-  function describePanes(roots) {
+  function describePanes(roots, allowNative) {
     const specs = [];
     const marks = [];
     function add(id, element, fill, image = '', tint = '', filter = '') {
@@ -270,6 +308,11 @@
         wallpaperUrl(css.getPropertyValue('--dsh-glass-sidebar-picture')),
         css.getPropertyValue('--dsh-glass-sidebar-scrim').trim());
       if (visible) marks.push([sidebar, 'data-dsh-native-wallpaper', 'sidebar']);
+    }
+    if (allowNative) {
+      for (const {id} of specs) {
+        if (targets.some(rule => rule.pane === id && rule.hover)) marks.push([roots.get(id), nativeHoverAttribute, id]);
+      }
     }
     return {specs, marks};
   }
@@ -328,13 +371,21 @@
     if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size && !chatWindows.size) return;
     const allowNative = shouldUseNative();
     const roots = findPanes(allowNative);
+    const hovered = allowNative ? hoveredElements() : [];
     const entries = new Map();
     const activeChatRules = new Set();
-    for (const {selector, pane, material} of allowNative ? targets : []) {
+    for (const {selector, pane, material, hover} of allowNative ? targets : []) {
       const root = roots.get(pane);
       if (!root) continue;
-      if (pane === 'chat') activeChatRules.add(selector);
-      const candidates = pane === 'chat' ? chatWindow(root, selector) : root.querySelectorAll(selector);
+      let candidates;
+      if (hover) {
+        candidates = hovered.filter(element => root.contains(element) && element.matches(selector));
+      } else if (pane === 'chat') {
+        activeChatRules.add(selector);
+        candidates = chatWindow(root, selector);
+      } else {
+        candidates = root.querySelectorAll(selector);
+      }
       for (const element of candidates) {
         if (!ids.has(element)) ids.set(element, `region-${++count}`);
         const id = ids.get(element);
@@ -351,7 +402,7 @@
     const elements = new Set(Array.from(entries.values(), ({element}) => element));
     for (const element of observed) if (!elements.has(element)) { resize.unobserve(element); observed.delete(element); }
     for (const element of elements) if (!observed.has(element)) { resize.observe(element); observed.add(element); }
-    const {specs, marks} = describePanes(roots);
+    const {specs, marks} = describePanes(roots, allowNative);
     const paneIds = new Set(specs.map(({id}) => id));
     const viewport = paneSignature(specs.filter(spec => spec.id !== 'sidebar'));
     if (viewport !== chatViewport) {
@@ -418,7 +469,7 @@
       if (switchingToNative || marks.some(([element, attribute]) =>
         !marked.some(([node, name]) => node === element && name === attribute))) {
         await afterPaint();
-        const current = describePanes(findPanes(allowNative));
+        const current = describePanes(findPanes(allowNative), allowNative);
         if (marks.some(([element, attribute]) => !current.marks.some(([node, name]) => node === element && name === attribute))
             || backdrop !== paneSignature(current.specs)) {
           dirty = true;
@@ -463,6 +514,23 @@
   accessibility.addEventListener('change', presentationChanged);
   document.addEventListener('visibilitychange', presentationChanged);
   window.addEventListener('resize', schedule);
+  function rememberPointer(event) {
+    if (event.pointerType === 'touch') return;
+    pointerPosition = [event.clientX, event.clientY];
+    if (event.type === 'pointerover') updatePointer();
+  }
+  function forgetPointer(event) {
+    if (event.pointerType === 'touch' || event.relatedTarget) return;
+    pointerPosition = null;
+    updatePointer();
+  }
+  document.addEventListener('pointermove', rememberPointer, {capture: true, passive: true});
+  document.addEventListener('pointerover', rememberPointer, {capture: true, passive: true});
+  document.addEventListener('pointerout', forgetPointer, {capture: true, passive: true});
+  document.addEventListener('pointercancel', forgetPointer, {capture: true, passive: true});
+  document.addEventListener('focusin', queueUpdate);
+  document.addEventListener('focusout', queueUpdate);
+  hoverMedia.addEventListener('change', queueUpdate);
   watchResolution();
   document.addEventListener('scroll', ({target}) => {
     if (target instanceof Element && target.closest(paneSelectors.sidebar)) queueUpdate();
@@ -475,7 +543,7 @@
       if (!Array.isArray(rules) || rules.length > 20) return [];
       for (const rule of rules) {
         if (!rule || typeof rule.selector !== 'string' || typeof rule.pane !== 'string' || !Object.hasOwn(paneSelectors, rule.pane)
-            || !['clear', 'regular'].includes(rule.material)) return [];
+            || !['clear', 'regular'].includes(rule.material) || (rule.hover !== undefined && typeof rule.hover !== 'boolean')) return [];
         document.documentElement.matches(rule.selector);
       }
       return rules;
