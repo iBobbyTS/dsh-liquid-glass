@@ -191,7 +191,9 @@ async function checkChatWindow(evaluate, chromium) {
 }
 
 async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
-  const html = `<div class="test_frame" style="display:flex;gap:16px">
+  const html = `<style>
+    [data-row-key][aria-selected="true"], [data-row-key]:hover { background: rgba(100, 75, 135, .4); }
+  </style><div class="test_frame" style="display:flex;gap:16px">
     <aside class="test_sidebarCol" data-slot="sidebar" style="width:160px">
       <nav class="test_panelList">
         <div id="nav" class="test_panelEntry"><button aria-current="page">Navigation</button></div>
@@ -226,6 +228,10 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     const fixture = id => document.getElementById(id);
     const native = id => fixture(id).hasAttribute('data-dsh-native-glass');
     const web = id => getComputedStyle(fixture(id)).backgroundImage.includes('radial-gradient');
+    const transparent = id => {
+      const css = getComputedStyle(fixture(id));
+      return css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none';
+    };
     const pointerHandoffs = [];
     document.addEventListener('pointerover', event => {
       const id = event.target.closest('#idle, #workspace, #action, #usage')?.id;
@@ -244,11 +250,15 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await hover(null);
   await poll(() => evaluate("['nav', 'tool', 'current', 'update', 'footer', 'thinking', 'compression', 'preview', 'usage'].every(native)"),
     'Selected, expanded or persistent glass did not reach the bridge', chromium);
+  assert.ok(await evaluate("transparent('current')"), 'A selected native session must not also paint a Web background');
   assert.equal(await evaluate("['idle', 'workspace', 'action', 'hero'].some(id => native(id) || web(id))"), false,
     'Idle controls must have neither native nor Web glass');
   for (const id of ['idle', 'workspace', 'action']) {
     await hover(id);
     await poll(() => evaluate(`native(${JSON.stringify(id)})`), `Missing native hover glass for ${id}`, chromium);
+    if (id !== 'action') {
+      assert.ok(await evaluate(`transparent(${JSON.stringify(id)})`), `A native hover row must not also paint a Web background: ${id}`);
+    }
   }
   assert.ok(await evaluate("native('current') && !native('idle') && !native('workspace')"));
   await evaluate("fixture('usage').setAttribute('aria-expanded', 'false'); fixture('compression').setAttribute('aria-expanded', 'false')");

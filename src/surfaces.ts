@@ -42,6 +42,10 @@ export function glassSurfaces(bubbleMaterial: Material) {
 }
 
 const surfaceStyles = `
+:is(${selectedSession}, [data-slot="sidebar"] ${sidebarListRow})[data-dsh-native-glass] {
+  /* A separate DOM tint becomes visible whenever the native glass lags behind the row. */
+  background: transparent !important;
+}
 ${thinkingHeader},
 ${compactionToggle} {
   --dsh-glass-reflection: 7%;
