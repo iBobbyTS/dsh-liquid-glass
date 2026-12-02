@@ -107,22 +107,40 @@ async function checkSidebarWallpaper(cdp, chromium, renderer) {
     const marked = () => sidebar.hasAttribute('data-dsh-native-wallpaper');
     const glass = () => button.hasAttribute('data-dsh-native-glass');
     const updates = new MutationObserver(records => calls.push(...records.map(() => 'marker')));
+    let paintTurn = 0;
+    const handoffs = [];
+    const tick = () => { paintTurn++; requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    new MutationObserver(() => handoffs.push([glass() ? 'native' : 'web', paintTurn]))
+      .observe(button, {attributes: true, attributeFilter: ['data-dsh-native-glass']});
     let focus;
     window.dshGlassPilot = {
       available: async () => true, focused: async () => true, onFocusChanged: fn => { focus = fn; },
       show: async (frames, panes) => { calls.push(panes.length ? 'upload' : 'clear'); return frames.map(f => f.id); },
       updateGeometry: (frames, panes) => {
         calls.push(panes.length ? 'geometry' : 'clear');
+        handoffs.push([frames.length ? 'install' : 'remove', paintTurn]);
         return {ok:true, ids:frames.map(f => f.id)};
       }
     };
   `);
   await evaluate(renderer);
   await poll(() => evaluate('marked() && glass()'), 'Failed to install sidebar wallpaper', chromium);
-  await evaluate("calls.length = 0; updates.observe(sidebar,{attributes:true, attributeFilter:['data-dsh-native-wallpaper']}); focus(false)");
+  await evaluate(`
+    calls.length = 0;
+    handoffs.length = 0;
+    updates.observe(sidebar, {attributes:true, attributeFilter:['data-dsh-native-wallpaper']});
+    focus(false);
+  `);
   await poll(() => evaluate("!glass() && calls.includes('geometry')"), 'Glass did not release on blur', chromium);
-  await evaluate('focus(true)');
+  assert.ok(await evaluate(`
+    handoffs.find(([event]) => event === 'remove')[1] - handoffs.find(([event]) => event === 'web')[1] >= 2
+  `), 'Web glass must get a paint opportunity before the native view is removed');
+  await evaluate('handoffs.length = 0; focus(true)');
   await poll(() => evaluate('glass()'), 'Glass did not return on focus', chromium);
+  assert.ok(await evaluate(`
+    handoffs.find(([event]) => event === 'native')[1] - handoffs.find(([event]) => event === 'install')[1] >= 2
+  `), 'Native glass must get a presentation opportunity before Web glass is dropped');
   assert.deepEqual(await evaluate("calls.filter(call => call !== 'geometry')"), [],
     'Focus changes must preserve the installed wallpaper and its DOM marker');
   await evaluate("style.dataset.dshNativeTargets = '[]'");

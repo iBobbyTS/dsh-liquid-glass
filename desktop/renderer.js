@@ -36,6 +36,7 @@
   let focused = false;
   let focusVersion = 0;
   let presentationVersion = 0;
+  let nativePresentationVersion = -1;
   let waitingForWebPaint = false;
   let frame = 0;
   let pending = false;
@@ -78,7 +79,7 @@
     // Chromium across focus, occlusion and Space changes.
     const retained = marked.filter(([element, , value]) => value === 'sidebar'
       && element.isConnected && canKeepSidebarWallpaper(element));
-    const needsHandoff = retained.length !== marked.length || waitingForWebPaint;
+    const needsHandoff = decorated.size > 0 || retained.length !== marked.length || waitingForWebPaint;
     synchronizeDecoration(new Set());
     markPanes(retained);
     if (!needsHandoff) {
@@ -410,9 +411,12 @@
         shown = await bridge.show(frames, panes);
       }
       installedPanes = new Map(specs.map(({id,key}) => [id,key]));
-      // The IPC acknowledgment confirms the AppKit views were updated. Allow
-      // the compositor to present them before dropping the Web background.
-      if (marks.some(([element, attribute]) => !marked.some(([node, name]) => node === element && name === attribute))) {
+      // IPC confirms that AppKit updated the views, before the compositor
+      // presents them. Keep Web glass through the first update after focus
+      // returns, even when the installed wallpaper can be reused.
+      const switchingToNative = shown.length > 0 && version !== nativePresentationVersion;
+      if (switchingToNative || marks.some(([element, attribute]) =>
+        !marked.some(([node, name]) => node === element && name === attribute))) {
         await afterPaint();
         const current = describePanes(findPanes(allowNative));
         if (marks.some(([element, attribute]) => !current.marks.some(([node, name]) => node === element && name === attribute))
@@ -434,6 +438,7 @@
         }
       }
       synchronizeDecoration(active);
+      if (active.size) nativePresentationVersion = version;
       markPanes(marks);
     } catch (error) {
       console.warn('Native glass unavailable:', error);
