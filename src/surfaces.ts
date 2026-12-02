@@ -6,7 +6,6 @@ const chat = '[data-conversation-region="chat"]';
 export const userBubble = `${chat} [data-message-bubble]`;
 const thinkingHeader = `${chat} [data-variant="think"][data-expanded] > [data-open] > [data-disclosure-header]`;
 const compactionToggle = `${chat} button:has([data-compaction-disclosure])`;
-const openCompaction = `${compactionToggle}[aria-expanded="true"]`;
 const turnActions = `${chat} [data-turn-tail] [data-clock="end"]`;
 const turnAction = `${turnActions} > button:not(:disabled, [data-unavailable])`;
 const turnUsage = `${turnActions} > [class$="_endInfo"] button[aria-haspopup="dialog"]`;
@@ -24,10 +23,9 @@ const clearTargets = [
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
   glassTarget({selector: `body [data-slot="sidebar"] ${sidebarListRow}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}`, pane: 'sidebar', compact: true, hover: true}),
-  glassTarget({selector: `${thinkingHeader}, ${openCompaction}`, pane: 'chat'}),
+  glassTarget({selector: thinkingHeader, pane: 'chat'}),
   glassTarget({selector: `${previewBadge}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, pane: 'chat', compact: true}),
   glassTarget({selector: `${turnAction}, ${turnUsage}, ${heroControl}`, pane: 'chat', compact: true, hover: true}),
-  glassTarget({selector: `${compactionToggle}[aria-expanded]`, pane: 'chat', hover: true}),
 ];
 
 export function glassSurfaces(bubbleMaterial: Material) {
@@ -42,9 +40,12 @@ export function glassSurfaces(bubbleMaterial: Material) {
 }
 
 const surfaceStyles = `
-${thinkingHeader},
 ${compactionToggle} {
+  background: transparent !important;
+}
+${thinkingHeader} {
   --dsh-glass-reflection: 7%;
+  border-radius: 10px;
 }
 [data-dsh-native-wallpaper="sidebar"] ${sidebarStart} {
   /* The wallpaper is in AppKit and unavailable to Chromium's backdrop filter. */
@@ -65,12 +66,5 @@ ${updateButton} {
       }
     }
   }
-  ${compactionToggle}[aria-expanded]:hover {
-    border-radius: 10px;
-  }
-}
-${thinkingHeader},
-${openCompaction} {
-  border-radius: 10px;
 }
 `;

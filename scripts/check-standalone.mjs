@@ -206,6 +206,7 @@ async function checkChatWindow(evaluate, chromium) {
 async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   const html = `<style>
     [data-row-key][aria-selected="true"], [data-row-key]:hover { background: rgba(100, 75, 135, .4); }
+    #compression:is([aria-expanded="true"], :hover) { background: rgb(60, 46, 76); }
   </style><div class="test_frame" style="display:flex;gap:16px">
     <aside class="test_sidebarCol" data-slot="sidebar" style="width:160px">
       <nav class="test_panelList">
@@ -241,6 +242,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     const fixture = id => document.getElementById(id);
     const native = id => fixture(id).hasAttribute('data-dsh-native-glass');
     const web = id => getComputedStyle(fixture(id)).backgroundImage.includes('radial-gradient');
+    const clearCompaction = () => !native('compression') && transparent(fixture('compression'));
     const pointerHandoffs = [];
     document.addEventListener('pointerover', event => {
       const id = event.target.closest('#idle, #workspace, #action, #usage')?.id;
@@ -257,21 +259,22 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   }
   await hover(null);
-  const persistent = ['nav', 'tool', 'current', 'update', 'footer', 'thinking', 'compression', 'preview', 'usage'];
+  const persistent = ['nav', 'tool', 'current', 'update', 'footer', 'thinking', 'preview', 'usage'];
   await poll(() => evaluate(`${JSON.stringify(persistent)}.every(native)`),
     'Selected, expanded or persistent glass did not reach the bridge', chromium);
   assert.ok(await evaluate(`${JSON.stringify(persistent)}.every(id => transparent(fixture(id)))`),
     'A native surface must not also paint a Web background');
   assert.equal(await evaluate("['idle', 'workspace', 'action', 'hero'].some(id => native(id) || web(id))"), false,
     'Idle controls must have neither native nor Web glass');
+  assert.ok(await evaluate('clearCompaction()'), 'Expanded compaction must have a clear background and no glass');
   for (const id of ['idle', 'workspace', 'action']) {
     await hover(id);
     await poll(() => evaluate(`native(${JSON.stringify(id)})`), `Missing native hover glass for ${id}`, chromium);
     assert.ok(await evaluate(`transparent(fixture(${JSON.stringify(id)}))`), `A native hover surface must not also paint a Web background: ${id}`);
   }
   assert.ok(await evaluate("native('current') && !native('idle') && !native('workspace')"));
-  await evaluate("fixture('usage').setAttribute('aria-expanded', 'false'); fixture('compression').setAttribute('aria-expanded', 'false')");
-  await poll(() => evaluate("!native('usage') && !native('compression')"), 'Closing disclosures must clear their idle native glass', chromium);
+  await evaluate("fixture('usage').setAttribute('aria-expanded', 'false')");
+  await poll(() => evaluate("!native('usage')"), 'Closing usage must clear its idle native glass', chromium);
   await hover('usage');
   await poll(() => evaluate("native('usage')"), 'Missing native hover for the closed usage button', chromium);
   const handoffs = await evaluate('pointerHandoffs');
@@ -279,7 +282,21 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   assert.deepEqual(handoffs.filter(({webAtEntry, native, oldRow}) => webAtEntry || !native || oldRow), [],
     'Native hover must take ownership during the input turn without Web glass or a departed row');
   await hover('compression');
-  await poll(() => evaluate("native('compression') && !native('action')"), 'Collapsed compaction must still respond to hover', chromium);
+  await poll(() => evaluate("!native('usage')"), 'Moving to compaction must release usage hover glass', chromium);
+  // Headless mouse dispatch can move the pointer without updating the CSS hover state.
+  await cdp.call('DOM.enable');
+  await cdp.call('CSS.enable');
+  const {root} = await cdp.call('DOM.getDocument');
+  const {nodeId} = await cdp.call('DOM.querySelector', {nodeId: root.nodeId, selector: '#compression'});
+  await cdp.call('CSS.forcePseudoState', {nodeId, forcedPseudoClasses: ['hover']});
+  assert.ok(await evaluate('clearCompaction()'), 'Expanded compaction must stay clear on hover');
+  await evaluate("fixture('compression').setAttribute('aria-expanded', 'false')");
+  assert.ok(await evaluate('clearCompaction()'), 'Collapsed compaction must stay clear on hover');
+  await evaluate('focus(false)');
+  await poll(() => evaluate("!native('current') && web('current')"), 'Blur must restore Web glass in the sidebar', chromium);
+  assert.ok(await evaluate('clearCompaction()'), 'Compaction must stay clear when the window loses focus');
+  await cdp.call('CSS.forcePseudoState', {nodeId, forcedPseudoClasses: []});
+  await evaluate('focus(true)');
   await hover(null);
   await evaluate("fixture('chat-history').remove(); fixture('hero').closest('main').dataset.contentPhase = 'hero'");
   await hover('hero');
