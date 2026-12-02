@@ -4,12 +4,13 @@ import {BubbleRefraction} from './bubble-refraction';
 import {SidebarRefraction} from './sidebar-refraction';
 import {nativeNewSession, nativeUserBubble, surfaceCss, userBubble} from './surfaces';
 import {enabledKey, materialKey, readMaterial, supportsNative, type Material} from './preferences';
+import {RepackAction} from './repack-client';
 
 type Slot = {name: string; id: string; order: number; label?: string};
 interface ClientContext {
   slots: {
     inject(name: string, register: () => unknown): void;
-    register(slot: Slot, component: ComponentType): unknown;
+    register<Props extends object>(slot: Slot, component: ComponentType<Props>): unknown;
   };
 }
 
@@ -90,4 +91,7 @@ export function apply(ctx: ClientContext) {
   register('shell.overlay', 'dsh-liquid-glass-surfaces', 10, GlassSurfaces);
   register('sidebar.footer.action', 'dsh-liquid-glass-sidebar', 91, SidebarGlass);
   register('settings.section', 'dsh-liquid-glass-settings', 26, GlassSettings, 'Liquid Glass');
+  ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({
+    name: 'plugins.detail.actions', id: 'dsh-liquid-glass-repack', order: 0,
+  }, RepackAction));
 }

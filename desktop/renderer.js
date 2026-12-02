@@ -48,6 +48,8 @@
   const wallpaperCache = new Map();
   const ids = new WeakMap();
   const observed = new Set();
+  let resolutionQuery;
+  let observedPixelRatio;
   const resize = new ResizeObserver(schedule);
   resize.observe(document.body);
 
@@ -163,6 +165,16 @@
     return roots;
   }
 
+  // Resolution can change when moving between displays without resizing the sidebar.
+  function watchResolution() {
+    const pixelRatio = window.devicePixelRatio;
+    if (pixelRatio === observedPixelRatio) return;
+    resolutionQuery?.removeEventListener('change', schedule);
+    resolutionQuery = matchMedia(`(resolution: ${pixelRatio}dppx)`);
+    resolutionQuery.addEventListener('change', schedule);
+    observedPixelRatio = pixelRatio;
+  }
+
   function describePanes(roots) {
     const specs = [];
     const marks = [];
@@ -172,8 +184,11 @@
       const x = Math.max(0, bounds.left), y = Math.max(0, bounds.top);
       const w = Math.min(innerWidth, bounds.right) - x, h = Math.min(innerHeight, bounds.bottom) - y;
       if (w < 1 || h < 1) return;
-      const key = JSON.stringify([Math.round(w), Math.round(h), fill, image, tint, filter]);
-      specs.push({id, x, y, w, h, key, fill, image, tint, filter});
+      const scale = id === 'sidebar' ? window.devicePixelRatio : 1;
+      const pixelWidth = image ? Math.max(1, Math.round(w * scale)) : 1;
+      const pixelHeight = image ? Math.max(1, Math.round(h * scale)) : 1;
+      const key = JSON.stringify([pixelWidth, pixelHeight, fill, image, tint, filter]);
+      specs.push({id, x, y, w, h, key, pixelWidth, pixelHeight, fill, image, tint, filter});
     }
     const chat = roots.get('chat');
     const center = chat?.closest('[class$="_centerCol"]');
@@ -219,8 +234,8 @@
     const cached = wallpaperCache.get(spec.id);
     if (cached?.key === spec.key) return cached.png;
     const canvas = document.createElement('canvas');
-    canvas.width = spec.image ? Math.max(1, Math.round(spec.w)) : 1;
-    canvas.height = spec.image ? Math.max(1, Math.round(spec.h)) : 1;
+    canvas.width = spec.pixelWidth;
+    canvas.height = spec.pixelHeight;
     const ctx = canvas.getContext('2d', {alpha:false});
     ctx.fillStyle = spec.fill;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -247,6 +262,7 @@
 
   async function update() {
     frame = 0;
+    watchResolution();
     if (!enabled || waitingForWebPaint) return;
     if (pending) { dirty = true; return; }
     if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size) return;
@@ -304,7 +320,7 @@
       } else {
         const panes = await Promise.all(specs.map(async ({id,x,y,w,h,key,...colors}) => ({
           id,x,y,w,h,
-          png: installedPanes.get(id) === key ? null : await paint({id,w,h,key,...colors}),
+          png: installedPanes.get(id) === key ? null : await paint({id,key,...colors}),
         })));
         if (version !== presentationVersion || !shouldUseNative()) {
           dirty = true;
@@ -361,6 +377,7 @@
   accessibility.addEventListener('change', presentationChanged);
   document.addEventListener('visibilitychange', presentationChanged);
   window.addEventListener('resize', schedule);
+  watchResolution();
   document.addEventListener('scroll', schedule, { capture: true, passive: true });
   function parseTargets(source) {
     if (!source || source.length > 16_384) return [];

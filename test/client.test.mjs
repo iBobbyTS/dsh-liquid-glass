@@ -8,9 +8,9 @@ const require = createRequire(import.meta.url);
 const React = require('react');
 const code = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
 
-function load(storage, react = React) {
+function load(storage, react = React, page = {}) {
   let module;
-  runInNewContext(code, {window: {__ModuleLoader__: {load(value) { module = value; }}}, localStorage: storage});
+  runInNewContext(code, {window: {...page, __ModuleLoader__: {load(value) { module = value; }}}, localStorage: storage});
   assert.equal(module.id, '@local/dsh-liquid-glass');
   return module.factory(specifier => {
     assert.equal(specifier, 'react');
@@ -25,9 +25,28 @@ test('Client registers standalone surfaces, sidebar refraction and settings', ()
     inject: (name, callback) => callback(),
     register: (slot, component) => registered.set(slot.name, {slot, component}),
   }});
-  assert.deepEqual([...registered.keys()], ['shell.overlay', 'sidebar.footer.action', 'settings.section']);
+  assert.deepEqual([...registered.keys()], ['shell.overlay', 'sidebar.footer.action', 'settings.section', 'plugins.detail.actions']);
   assert.equal(registered.get('settings.section').slot.label, 'Liquid Glass');
   assert.equal(typeof registered.get('shell.overlay').component, 'function');
+});
+
+test('Only the Liquid Glass bundle on Desktop without the bridge has a repack control', () => {
+  const details = {subject: {kind: 'bundle', pkg: {name: '@local/dsh-liquid-glass'}}};
+  const location = {protocol: 'dsh-app:', hostname: 'app'};
+  function action(page) {
+    let component;
+    load({getItem: () => null, setItem() {}}, React, page).apply({slots: {
+      inject: (_name, register) => register(),
+      register(slot, implementation) {
+        if (slot.name === 'plugins.detail.actions') component = implementation;
+      },
+    }});
+    return component;
+  }
+  assert.ok(action({location})(details));
+  assert.equal(action({location, dshGlassPilot: {}})(details), null);
+  assert.equal(action({location: {protocol: 'https:', hostname: 'app'}})(details), null);
+  assert.equal(action({location})({subject: {kind: 'bundle', pkg: {name: 'other'}}}), null);
 });
 
 test('Embedded plugin exposes native targets and persists a full glass off setting', () => {

@@ -15,7 +15,15 @@
     "README.md",
     "THIRD-PARTY-NOTICES.txt",
     "lib",
-    "src"
+    "src",
+    "desktop/bridge.cjs",
+    "desktop/build-pilot.sh",
+    "desktop/desktop.mjs",
+    "desktop/fixture.mjs",
+    "desktop/patch-pilot.mjs",
+    "desktop/renderer.js",
+    "desktop/underlay.m",
+    "desktop/upstream.json"
   ],
   "engines": {
     "dsh": ">=0.2.2-rc.5 <0.2.3"
@@ -30,6 +38,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-sidebar"
       ]

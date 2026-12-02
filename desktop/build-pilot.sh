@@ -43,6 +43,10 @@ plist="$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier local.dsh.liquid-glass-pilot' "$plist"
 /usr/libexec/PlistBuddy -c 'Delete :CFBundleURLTypes' "$plist" 2>/dev/null || true
 rm -f "$res/app-update.yml"
+if [[ -n "${DSH_GLASS_REPACK_ID:-}" ]]; then
+  [[ "$DSH_GLASS_REPACK_ID" =~ ^[a-f0-9]{32}$ ]]
+  printf '%s\n' "$DSH_GLASS_REPACK_ID" > "$res/dsh-liquid-glass-repack-id"
+fi
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 mv "$app" "$target"

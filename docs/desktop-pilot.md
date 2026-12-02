@@ -1,22 +1,76 @@
-# 原生桌面测试版
+# 原生桌面版的本机安装与更新
 
-在源码仓库根目录执行本文命令。当前打包脚本针对官方 DSH Desktop `0.2.2-rc.5`。维护环境需要 macOS 26 或更新版本、带 macOS 26 或更新 SDK 的 Xcode Command Line Tools、Node headers 和 `@electron/asar`。可通过 `DSH_NODE_HEADERS` 和 `DSH_ASAR_ROOT` 指定对应的工具目录。
+在自己的 Mac 上从官方 DMG 打包，再用 Finder 安装或替换应用。整个流程可在本机完成。生成的 App 使用临时签名，无需 Apple Developer Program 会员。
 
-在 Apple Silicon 上，可直接从 DeepSeek 下载固定版本的官方 DMG，验证其签名，再使用现有的 `lib/` 打包测试版。
+## 准备依赖
+
+- Apple Silicon Mac，运行 macOS 26 或更新版本。
+- Xcode Command Line Tools，提供 `clang` 和 macOS 26 或更新版本的 SDK。在终端运行 `xcode-select --install` 安装，完成后用 `xcrun --sdk macosx --show-sdk-version` 检查 SDK 版本。
+- Node.js 和 npm。使用 Node.js 22.18 或更新的 22.x，或 Node.js 24.11 及以上。Node 安装需要包含 `node_api.h` 等头文件。
+- `pnpm@10.28.2` 和 `@electron/asar@3.2.18`。下面的命令把这两个工具装到仓库自己的 `dist/local-tools`。
+
+## 首次安装
+
+先取得源码，并在仓库根目录运行后续命令。
 
 ```sh
-bash desktop/build-pilot-dmg.sh
+git clone https://github.com/iBobbyTS/dsh-liquid-glass.git
+cd dsh-liquid-glass
+
+mkdir -p "$PWD/dist/local-tools"
+npm install --prefix "$PWD/dist/local-tools" --no-save --no-audit --no-fund \
+  pnpm@10.28.2 @electron/asar@3.2.18
 ```
 
-默认生成 `dist/DeepSeek Harness (Liquid Glass).dmg`，镜像内的应用名为 `DeepSeek Harness.app`。可传入尚不存在的 DMG 路径来指定输出位置。当前使用临时签名，供本机测试。
-
-也可以提供已经下载的官方 DMG。脚本会在使用前挂载镜像并校验官方 App 的签名。
+在打包用的终端设置工具路径。以后换新终端时，重新执行这一段即可。若你的 Node 头文件安装在别处，把 `DSH_NODE_HEADERS` 改成包含 `node_api.h` 的目录。
 
 ```sh
-bash desktop/build-pilot-dmg.sh "dist/DeepSeek Harness (Liquid Glass).dmg" "/absolute/path/to/official.dmg"
+export PATH="$PWD/dist/local-tools/node_modules/.bin:$PATH"
+export DSH_ASAR_ROOT="$PWD/dist/local-tools/node_modules/@electron/asar"
+export DSH_NODE_HEADERS="$(node -p 'require("node:path").resolve(process.execPath, "../../include/node")')"
+test -f "$DSH_NODE_HEADERS/node_api.h"
 ```
 
-如果修改过插件源码，先运行 `pnpm install --frozen-lockfile` 和 `pnpm build:runtime`。如已准备官方 App，也可直接传入路径。
+运行下列命令，在 `dist/` 的新目录里生成并打开 DMG。脚本默认下载 `desktop/upstream.json` 固定的官方版本（当前为 `0.2.2-rc.5`），验签后使用仓库中已构建的 `lib/` 和本机编译的原生模块。
+
+```sh
+build_dir="$(mktemp -d "$PWD/dist/local.XXXXXX")"
+dmg="$build_dir/DeepSeek Harness (Liquid Glass).dmg"
+bash desktop/build-pilot-dmg.sh "$dmg" && open "$dmg"
+```
+
+在 Finder 中把镜像内的 `DeepSeek Harness.app` 拖到你的安装目录。想保留官方 App 时，可以把 Liquid Glass 安装到单独的目录，例如 `~/Applications/Liquid Glass/`，避免覆盖同名的官方 App。启动前先完全退出已运行的 DeepSeek Harness，两版默认共用官方数据目录和 `desktop` Profile。
+
+## 从官方 App 的插件面板重打包
+
+安装 [README](../README.md#安装独立插件) 中的独立插件，再将 ASAR 工具装到 Desktop Host 可发现的位置。这里也需要上文的 macOS、Node.js（含头文件）和 Xcode Command Line Tools。Homebrew 的 Node 通常可以自动找到。若使用版本管理器，可从已配置好 Node 的终端启动官方 App。
+
+```sh
+tools="$HOME/Library/Application Support/DSH Liquid Glass/tools"
+mkdir -p "$tools"
+npm install --prefix "$tools" --no-save --no-audit --no-fund @electron/asar@3.2.18
+```
+
+打开「插件 → Liquid Glass」详情页。受支持的官方 App 缺少原生玻璃接口时，会显示「重打包」。打包完成后 Finder 会打开临时目录，里面有新 App、Applications 快捷方式和一个文件名写有替换说明的空文件。如果原 App 安装在别处，目录还会提供「当前安装目录」快捷方式。
+
+按 ⌘Q 完全退出后，在 Finder 中用新 App 替换原位置的官方 App，然后手动打开。确认正在运行的是这次打包并替换的副本后，插件会清理临时目录。尚未替换时，该目录会保留，稍后可在同一详情页点击「重新打开临时目录」。
+
+## 在本机更新
+
+1. 在源码仓库运行 `git pull --ff-only`，按上文设置工具路径，然后重新打包。每次生成新的 DMG，可以保留旧包用于回退。
+2. 确认打包完成后完全退出 DeepSeek Harness（⌘Q）。打开新 DMG，把其中的 `DeepSeek Harness.app` 拖到原来的 Liquid Glass 安装目录，在 Finder 中选择「替换」。
+3. 打开替换后的 App，在「关于」查看版本。安装步骤只替换应用文件，可以继续使用现有会话和 Profile。
+
+官方发出新版本时，以仓库适配后的 `desktop/upstream.json` 为准。已经下载匹配版本的官方 DMG 时，可以在输出路径后加上该官方 DMG 的绝对路径，避免再次下载。
+
+```sh
+build_dir="$(mktemp -d "$PWD/dist/local.XXXXXX")"
+bash desktop/build-pilot-dmg.sh "$build_dir/DeepSeek Harness (Liquid Glass).dmg" "/absolute/path/to/official.dmg"
+```
+
+## 开发与测试
+
+修改过插件源码时，先运行 `pnpm install --frozen-lockfile` 和 `pnpm build:runtime`，然后打包。手里已有匹配版本的官方 App 时，也可直接生成新的 `.app`。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -24,7 +78,7 @@ pnpm build:runtime
 bash desktop/build-pilot.sh "/Applications/DeepSeek Harness.app" "/absolute/path/DeepSeek Harness.app"
 ```
 
-第三个参数可选，指定已构建的昔涟主题目录，便于并装对比。此命令编译 AppKit 模块、接入 Electron 桥接，并把插件嵌入 App。默认沿用官方 Electron 数据目录和 DSH 的 `desktop` Profile。App 拿到单实例锁后加载内嵌插件，保留 Profile 中已有配置。
+第三个参数可选，指定已构建的昔涟主题目录，便于并装对比。此命令编译 AppKit 模块、接入 Electron 桥接，并把插件嵌入 App。App 拿到单实例锁后加载内嵌插件，保留 Profile 中已有配置。
 
 支持原生时会自动启用，失焦或启用高对比度、减少透明度时会回退到 Web。「设置 → Liquid Glass」可选择用户气泡的 **Clear** 或 **Regular**，也可同时关闭 Web 和原生玻璃。
 

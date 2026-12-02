@@ -23,7 +23,7 @@ try {
       node(['node_modules/typescript/bin/tsc', '-p', tsconfig]);
     }
   }
-  if (mode !== 'dist') node(['--test', 'test/client.test.mjs', 'test/official-dmg.test.mjs']);
+  if (mode !== 'dist') node(['--test', 'test/client.test.mjs', 'test/official-dmg.test.mjs', 'test/repack.test.mjs']);
   if (mode !== 'test') {
     const buildDir = join(scratch, 'build');
     for (const file of ['package.json', 'pnpm-lock.yaml', 'scripts', 'src', 'tsconfig.json', 'tsconfig.client.json']) {

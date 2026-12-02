@@ -32,4 +32,4 @@ pnpm check
 
 `pnpm check:dist` 会在临时目录重建并比较所有运行文件、检查实际 `.tgz`，然后使用隔离的 Profile 验证安装、Host 加载和 Web Client 渲染。`pnpm check` 一并运行类型检查和单元测试。这两个命令需要 macOS、官方 DSH Desktop `0.2.2-rc.5`、Chrome 和本地回环连接。可用 `DSH_GLASS_STOCK_APP` 指定官方 `.app`，用 `DSH_GLASS_CHROME` 指定 Chrome 可执行文件。也可以单独执行 `pnpm typecheck` 和 `pnpm test`。
 
-原生桌面版的构建及测试说明在源码仓库的 `docs/desktop-pilot.md`。
+原生玻璃版可以在本机从官方 DMG 打包。也可以在官方 App 的「插件 → Liquid Glass」详情页发起重打包。所需依赖和手动重启步骤见源码仓库的 `docs/desktop-pilot.md`。

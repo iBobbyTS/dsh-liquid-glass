@@ -15,7 +15,8 @@ export async function checkArchive(root, scratch, sourceFiles) {
     'pack', '--json', '--pack-destination', scratch, '--cache', join(scratch, 'npm-cache'),
   ], {cwd: root, encoding: 'utf8'}));
   const archive = join(scratch, result.filename);
-  const expected = new Set(['package.json', 'README.md', 'THIRD-PARTY-NOTICES.txt', 'cordis.patch.yml', ...sourceFiles]);
+  const packagingFiles = sourceManifest.files.filter(path => path.startsWith('desktop/'));
+  const expected = new Set(['package.json', 'README.md', 'THIRD-PARTY-NOTICES.txt', 'cordis.patch.yml', ...sourceFiles, ...packagingFiles]);
   const entries = execFileSync('tar', ['-tzf', archive], {encoding: 'utf8'}).trim().split('\n');
   assert.deepEqual(entries.sort(), [...expected].map(file => `package/${file}`).sort(), 'Packaged file list differs');
   const extracted = join(scratch, 'archive');
