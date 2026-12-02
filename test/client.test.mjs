@@ -49,7 +49,7 @@ test('Only the Liquid Glass bundle on Desktop without the bridge has a repack co
   assert.equal(action({location})({subject: {kind: 'bundle', pkg: {name: 'other'}}}), null);
 });
 
-test('Embedded plugin exposes native targets and persists a full glass off setting', () => {
+test('Client pairs native targets with Web fallback and preserves independent materials and the glass toggle', () => {
   const stored = new Map([['dsh-liquid-glass-material-v1', 'regular']]);
   const storage = {getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value)};
   const react = {
@@ -70,20 +70,31 @@ test('Embedded plugin exposes native targets and persists a full glass off setti
   const surfaces = () => components.get('shell.overlay')();
   const sidebar = () => components.get('sidebar.footer.action')();
   const settings = () => components.get('settings.section')();
-  function checkEnabled() {
+  const materialSelect = () => settings().props.children[2].props.children.at(-1);
+  function checkEnabled(bubbleMaterial) {
     assert.ok(checkbox(settings).props.checked);
     const [style, bubble] = surfaces().props.children;
     assert.equal(style.type, 'style');
     assert.equal(style.props['data-dsh-liquid-glass'], '');
-    assert.deepEqual(JSON.parse(style.props['data-dsh-native-targets']), [
-      {selector: 'button[class$="_newSession"][aria-label]', pane: 'sidebar', material: 'clear'},
-      {selector: '[data-message-bubble]', pane: 'chat', material: 'regular'},
+    const targets = JSON.parse(style.props['data-dsh-native-targets']);
+    assert.deepEqual(targets, [
+      {selector: 'button[class$="_newSession"][aria-label]:has([class*="_newSessionLabel"])', pane: 'sidebar', material: 'clear'},
+      {selector: '[data-conversation-region="chat"] [data-message-bubble]', pane: 'chat', material: bubbleMaterial},
     ]);
+    for (const {selector} of targets) {
+      assert.ok(style.props.children.includes(`:is(${selector}):not([data-dsh-native-glass])`));
+    }
+    assert.equal(bubble.props.selector, targets[1].selector);
+    assert.equal(materialSelect().props.value, bubbleMaterial);
     assert.ok(bubble);
     assert.ok(sidebar());
   }
 
-  checkEnabled();
+  checkEnabled('regular');
+  materialSelect().props.onChange({target: {value: 'clear'}});
+  assert.equal(stored.get('dsh-liquid-glass-material-v1'), 'clear');
+  checkEnabled('clear');
+  materialSelect().props.onChange({target: {value: 'regular'}});
   checkbox(settings).props.onChange({target: {checked: false}});
   assert.equal(checkbox(settings).props.checked, false);
   assert.equal(surfaces(), null);
@@ -95,7 +106,7 @@ test('Embedded plugin exposes native targets and persists a full glass off setti
   assert.equal(surfaces(), null);
   assert.equal(sidebar(), null);
   checkbox(settings).props.onChange({target: {checked: true}});
-  checkEnabled();
+  checkEnabled('regular');
 });
 
 test('Existing native bubble material migrates once and independent settings take priority', () => {

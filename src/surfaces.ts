@@ -1,10 +1,9 @@
-import {glassSurface} from './glass-surface';
+import {glassSurface, glassTarget} from './glass-surface';
+import type {Material} from './preferences';
 import {sidebarStart, sidebarEntry, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
 const chat = '[data-conversation-region="chat"]';
-export const nativeNewSession = 'button[class$="_newSession"][aria-label]';
-export const nativeUserBubble = '[data-message-bubble]';
-const userBubble = `${chat} ${nativeUserBubble}`;
+export const userBubble = `${chat} [data-message-bubble]`;
 const thinkingHeader = `${chat} [data-variant="think"][data-expanded] > [data-open] > [data-disclosure-header]`;
 const compactionToggle = `${chat} button:has([data-compaction-disclosure])`;
 const openCompaction = `${compactionToggle}[aria-expanded="true"]`;
@@ -16,19 +15,28 @@ const previewBadge = `${chat} [class$="_titleGroup"] > [class$="_previewBadge"]`
 const heroRow = `${chat} [class$="_heroWorkspaceRow"]`;
 const heroMenu = 'button[aria-haspopup="menu"]:not(:disabled)';
 const heroControl = `${heroRow} :is(${heroMenu}, button:is([data-forge-current-branch], [data-forge-base-branch]), [data-forge-worktree] label:not([data-disabled]))`;
-export {userBubble};
 
-export const surfaceCss = `
-@layer dsh-liquid-glass {
+export function glassSurfaces(bubbleMaterial: Material) {
+  const targets = [
+    glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true}),
+    glassTarget({selector: userBubble, pane: 'chat', material: bubbleMaterial}),
+  ];
+  return {
+    nativeTargets: targets.map(({native}) => native),
+    css: `@layer dsh-liquid-glass {\n${targets.map(({webCss}) => webCss).join('\n')}\n${surfaceStyles}\n}`,
+  };
+}
+
+const surfaceStyles = `
 ${thinkingHeader},
 ${compactionToggle} {
   --dsh-glass-reflection: 7%;
 }
-${glassSurface(`${userBubble},\n${thinkingHeader},\n${openCompaction}`)}
+${glassSurface(`${thinkingHeader},\n${openCompaction}`)}
 ${glassSurface(`${previewBadge},\n${turnUsage}[aria-expanded="true"]`, {compact: true})}
 ${glassSurface(`${heroRow} ${heroMenu}[aria-expanded="true"]`, {compact: true})}
 ${glassSurface(updateButton, {compact: true})}
-${glassSurface(`${sidebarStart},\n[data-slot="sidebar"] [data-row-key^="session:"][aria-selected="true"],\n${sidebarEntry}:has(> button[aria-current="page"], :focus-visible),\n${sidebarControls}:is([aria-current="page"], [aria-expanded="true"])`, {compact: true})}
+${glassSurface(`[data-slot="sidebar"] [data-row-key^="session:"][aria-selected="true"],\n${sidebarEntry}:has(> button[aria-current="page"], :focus-visible),\n${sidebarControls}:is([aria-current="page"], [aria-expanded="true"])`, {compact: true})}
 [data-dsh-native-wallpaper="sidebar"] ${sidebarStart} {
   /* The wallpaper is in AppKit and unavailable to Chromium's backdrop filter. */
   --dsh-glass-filter: none !important;
@@ -42,11 +50,11 @@ ${updateButton} {
   z-index: 2;
 }
 @media (hover: hover) {
-  body ${nativeNewSession}[data-dsh-native-glass]:not(:disabled, [aria-disabled="true"]):hover {
+  body ${sidebarStart}[data-dsh-native-glass]:not(:disabled, [aria-disabled="true"]):hover {
     background-color: rgb(0 0 0 / 6%) !important;
   }
   ${glassSurface(`body [data-slot="sidebar"] ${sidebarListRow}:hover`, {compact: true})}
-  ${glassSurface(`${sidebarStart}:hover,\n${sidebarEntry}:hover,\n${sidebarControls}:hover`, {compact: true})}
+  ${glassSurface(`${sidebarEntry}:hover,\n${sidebarControls}:hover`, {compact: true})}
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
       ${sidebarStart}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):hover {
@@ -65,6 +73,5 @@ ${updateButton} {
 ${thinkingHeader},
 ${openCompaction} {
   border-radius: 10px;
-}
 }
 `;

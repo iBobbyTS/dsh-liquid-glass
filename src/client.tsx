@@ -2,7 +2,7 @@ import React, {useEffect, useState, useSyncExternalStore} from 'react';
 import type {ComponentType} from 'react';
 import {BubbleRefraction} from './bubble-refraction';
 import {SidebarRefraction} from './sidebar-refraction';
-import {nativeNewSession, nativeUserBubble, surfaceCss, userBubble} from './surfaces';
+import {glassSurfaces, userBubble} from './surfaces';
 import {enabledKey, materialKey, readMaterial, supportsNative, type Material} from './preferences';
 import {RepackAction} from './repack-client';
 
@@ -17,10 +17,10 @@ interface ClientContext {
 export const inject = ['slots'];
 
 export function apply(ctx: ClientContext) {
-  let settings: {enabled: boolean; material: Material} = {enabled: true, material: 'clear'};
+  let settings: {enabled: boolean; bubbleMaterial: Material} = {enabled: true, bubbleMaterial: 'clear'};
   try {
-    settings = {enabled: localStorage.getItem(enabledKey) !== 'false', material: readMaterial(localStorage)};
-    localStorage.setItem(materialKey, settings.material);
+    settings = {enabled: localStorage.getItem(enabledKey) !== 'false', bubbleMaterial: readMaterial(localStorage)};
+    localStorage.setItem(materialKey, settings.bubbleMaterial);
   } catch {
     // Use the in-memory setting when storage is unavailable.
   }
@@ -30,8 +30,8 @@ export function apply(ctx: ClientContext) {
     return () => { listeners.delete(listener); };
   };
   const snapshot = () => settings;
-  function setMaterial(value: Material) {
-    settings = {...settings, material: value};
+  function setBubbleMaterial(value: Material) {
+    settings = {...settings, bubbleMaterial: value};
     try { localStorage.setItem(materialKey, value); } catch { /* Keep the in-memory setting. */ }
     for (const listener of listeners) listener();
   }
@@ -42,15 +42,12 @@ export function apply(ctx: ClientContext) {
   }
 
   function GlassSurfaces() {
-    const {enabled, material} = useSyncExternalStore(subscribe, snapshot);
+    const {enabled, bubbleMaterial} = useSyncExternalStore(subscribe, snapshot);
     if (!enabled) return null;
-    const targets = JSON.stringify([
-      {selector: nativeNewSession, pane: 'sidebar', material: 'clear'},
-      {selector: nativeUserBubble, pane: 'chat', material},
-    ]);
+    const {nativeTargets, css} = glassSurfaces(bubbleMaterial);
     return <>
-      <style data-dsh-liquid-glass="" data-dsh-native-targets={targets}>
-        {`:root { --dsh-glass-native-material: ${material}; }\n` + surfaceCss}
+      <style data-dsh-liquid-glass="" data-dsh-native-targets={JSON.stringify(nativeTargets)}>
+        {`:root { --dsh-glass-native-material: ${bubbleMaterial}; }\n` + css}
       </style>
       <BubbleRefraction selector={userBubble}/>
     </>;
@@ -62,7 +59,7 @@ export function apply(ctx: ClientContext) {
   }
 
   function GlassSettings() {
-    const {enabled, material} = useSyncExternalStore(subscribe, snapshot);
+    const {enabled, bubbleMaterial} = useSyncExternalStore(subscribe, snapshot);
     const [native, setNative] = useState(false);
     useEffect(() => {
       let mounted = true;
@@ -78,7 +75,7 @@ export function apply(ctx: ClientContext) {
       </label>
       {enabled && (native ? <label>
         用户气泡玻璃（原生）{' '}
-        <select value={material} onChange={event => setMaterial(event.target.value === 'regular' ? 'regular' : 'clear')}>
+        <select value={bubbleMaterial} onChange={event => setBubbleMaterial(event.target.value === 'regular' ? 'regular' : 'clear')}>
           <option value="clear">Clear（通透）</option>
           <option value="regular">Regular（标准）</option>
         </select>

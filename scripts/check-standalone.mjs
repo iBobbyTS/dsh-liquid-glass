@@ -87,10 +87,10 @@ async function devTools(url) {
 }
 
 // Exercise the shipped renderer and its IPC contract in an isolated browser document.
-async function checkSidebarWallpaper(cdp, chromium, renderer) {
+async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   const html = `<style data-dsh-liquid-glass></style>
     <div class="test_frame"><aside class="test_sidebarCol" style="height:80px">
-      <button>New session</button></aside></div>`;
+      <button class="test_newSession" aria-label="New session"><span class="test_newSessionLabel">New session</span></button></aside></div>`;
   await cdp.call('Page.navigate', {url: 'data:text/html,' + encodeURIComponent(html)});
   async function evaluate(expression) {
     const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true});
@@ -101,11 +101,13 @@ async function checkSidebarWallpaper(cdp, chromium, renderer) {
   await evaluate(`
     const sidebar = document.querySelector('aside'), button = sidebar.querySelector('button');
     const style = document.querySelector('style'), calls = [];
-    const rules = JSON.stringify([{selector:'button', pane:'sidebar', material:'clear'}]);
-    style.dataset.dshNativeTargets = rules;
+    const rules = ${JSON.stringify(targets)};
+    style.dataset.dshNativeTargets = JSON.stringify(rules);
+    style.textContent = ${JSON.stringify(css)};
     sidebar.style.setProperty('--dsh-glass-sidebar-picture', 'url("' + document.createElement('canvas').toDataURL() + '")');
     const marked = () => sidebar.hasAttribute('data-dsh-native-wallpaper');
     const glass = () => button.hasAttribute('data-dsh-native-glass');
+    const webGlass = () => getComputedStyle(button).backgroundImage.includes('radial-gradient');
     const updates = new MutationObserver(records => calls.push(...records.map(() => 'marker')));
     let paintTurn = 0;
     const handoffs = [];
@@ -124,8 +126,10 @@ async function checkSidebarWallpaper(cdp, chromium, renderer) {
       }
     };
   `);
+  assert.ok(await evaluate('webGlass()'), 'The package must style New Session before the bridge claims it');
   await evaluate(renderer);
   await poll(() => evaluate('marked() && glass()'), 'Failed to install sidebar wallpaper', chromium);
+  assert.equal(await evaluate('webGlass()'), false, 'Web glass must yield to native glass');
   await evaluate(`
     calls.length = 0;
     handoffs.length = 0;
@@ -133,6 +137,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer) {
     focus(false);
   `);
   await poll(() => evaluate("!glass() && calls.includes('geometry')"), 'Glass did not release on blur', chromium);
+  assert.ok(await evaluate('webGlass()'), 'The packaged Web style must resume on blur');
   assert.ok(await evaluate(`
     handoffs.find(([event]) => event === 'remove')[1] - handoffs.find(([event]) => event === 'web')[1] >= 2
   `), 'Web glass must get a paint opportunity before the native view is removed');
@@ -159,7 +164,7 @@ async function checkChatWindow(evaluate, chromium) {
     const measured = new Set();
     const bubbles = Array.from({length:200}, (_, i) => {
       const bubble = document.createElement('div');
-      bubble.dataset.bubble = '';
+      bubble.dataset.messageBubble = '';
       bubble.style.height = '20px';
       bubble.getBoundingClientRect = () => {
         measured.add(i);
@@ -168,7 +173,7 @@ async function checkChatWindow(evaluate, chromium) {
       chat.append(bubble);
       return bubble;
     });
-    style.dataset.dshNativeTargets = JSON.stringify([{selector:'[data-bubble]', pane:'chat', material:'clear'}]);
+    style.dataset.dshNativeTargets = JSON.stringify(rules.filter(rule => rule.pane === 'chat'));
   `);
   await poll(() => evaluate("bubbles[0].hasAttribute('data-dsh-native-glass')"), 'Missing first visible bubble', chromium);
   assert.ok(await evaluate('Math.max(...measured) <= 10'), 'Measured distant chat history on mount');
@@ -256,7 +261,11 @@ export async function checkStandalone(scratch, archive, manifest) {
     }, 'Standalone Client did not mount on the real DSH web page', chromium);
     console.log('The real DSH Client rendered the standalone Liquid Glass surface without the native bridge.');
     const renderer = readFileSync(join(profile, 'node_modules', manifest.name, 'desktop/renderer.js'), 'utf8');
-    await checkSidebarWallpaper(cdp, chromium, renderer);
+    const {result} = await cdp.call('Runtime.evaluate', {returnByValue: true, expression: `(() => {
+      const style = document.querySelector('style[data-dsh-liquid-glass]');
+      return {css: style.textContent, targets: JSON.parse(style.dataset.dshNativeTargets)};
+    })()`});
+    await checkSidebarWallpaper(cdp, chromium, renderer, result.value);
   } catch (error) {
     for (const log of [hostLog, chromeLog]) {
       try { console.error(readFileSync(log, 'utf8').slice(-2500).replace(/token=[^&\s]+/g, 'token=[redacted]')); }

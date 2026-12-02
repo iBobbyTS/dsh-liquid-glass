@@ -1,3 +1,17 @@
+import type {Material} from './preferences';
+
+export function glassTarget({selector, pane, material = 'clear', compact}: {
+  selector: string;
+  pane: 'sidebar' | 'chat';
+  material?: Material;
+  compact?: boolean;
+}) {
+  return {
+    native: {selector, pane, material},
+    webCss: glassSurface(selector, {compact}),
+  };
+}
+
 // Important declarations in this layer take precedence over unlayered host and theme rules.
 export function glassSurface(selector: string, {compact = false} = {}) {
   const surface = `:is(${selector}):not([data-dsh-native-glass])`;
