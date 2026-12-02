@@ -108,6 +108,10 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     const marked = () => sidebar.hasAttribute('data-dsh-native-wallpaper');
     const glass = () => button.hasAttribute('data-dsh-native-glass');
     const webGlass = () => getComputedStyle(button).backgroundImage.includes('radial-gradient');
+    const transparent = element => {
+      const css = getComputedStyle(element);
+      return css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none';
+    };
     const updates = new MutationObserver(records => calls.push(...records.map(() => 'marker')));
     let paintTurn = 0;
     const handoffs = [];
@@ -168,6 +172,9 @@ async function checkChatWindow(evaluate, chromium) {
     document.body.append(center);
     const chat = center.querySelector('[data-conversation-region]');
     chat.style.cssText = 'height:100px;overflow:auto';
+    const bubbleTheme = document.createElement('style');
+    bubbleTheme.textContent = '[data-message-bubble] { background: rgba(100, 75, 135, .4); }';
+    center.prepend(bubbleTheme);
     const measured = new Set();
     const bubbles = Array.from({length:200}, (_, i) => {
       const bubble = document.createElement('div');
@@ -183,11 +190,17 @@ async function checkChatWindow(evaluate, chromium) {
     style.dataset.dshNativeTargets = JSON.stringify(rules.filter(rule => rule.selector.endsWith('[data-message-bubble]')));
   `);
   await poll(() => evaluate("bubbles[0].hasAttribute('data-dsh-native-glass')"), 'Missing first visible bubble', chromium);
+  assert.ok(await evaluate('transparent(bubbles[0])'), 'A native chat bubble must not also paint a Web background');
   assert.ok(await evaluate('Math.max(...measured) <= 10'), 'Measured distant chat history on mount');
   await evaluate('chat.scrollTop = 2000');
   await poll(() => evaluate("bubbles[100].hasAttribute('data-dsh-native-glass') && !bubbles[0].hasAttribute('data-dsh-native-glass')"),
     'Native glass did not follow a jump to the middle of the conversation', chromium);
+  assert.ok(await evaluate('transparent(bubbles[100])'), 'The bubble reached by scrolling must also have a clear Web background');
   assert.ok(await evaluate('!measured.has(60) && !measured.has(160)'), 'Measured unrelated history during a scroll jump');
+  await evaluate('focus(false)');
+  await poll(() => evaluate("!bubbles[100].hasAttribute('data-dsh-native-glass') && getComputedStyle(bubbles[100]).backgroundImage.includes('radial-gradient')"),
+    'The visible bubble must recover its Web glass on blur', chromium);
+  await evaluate('focus(true)');
 }
 
 async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
@@ -228,10 +241,6 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     const fixture = id => document.getElementById(id);
     const native = id => fixture(id).hasAttribute('data-dsh-native-glass');
     const web = id => getComputedStyle(fixture(id)).backgroundImage.includes('radial-gradient');
-    const transparent = id => {
-      const css = getComputedStyle(fixture(id));
-      return css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none';
-    };
     const pointerHandoffs = [];
     document.addEventListener('pointerover', event => {
       const id = event.target.closest('#idle, #workspace, #action, #usage')?.id;
@@ -248,17 +257,17 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   }
   await hover(null);
-  await poll(() => evaluate("['nav', 'tool', 'current', 'update', 'footer', 'thinking', 'compression', 'preview', 'usage'].every(native)"),
+  const persistent = ['nav', 'tool', 'current', 'update', 'footer', 'thinking', 'compression', 'preview', 'usage'];
+  await poll(() => evaluate(`${JSON.stringify(persistent)}.every(native)`),
     'Selected, expanded or persistent glass did not reach the bridge', chromium);
-  assert.ok(await evaluate("transparent('current')"), 'A selected native session must not also paint a Web background');
+  assert.ok(await evaluate(`${JSON.stringify(persistent)}.every(id => transparent(fixture(id)))`),
+    'A native surface must not also paint a Web background');
   assert.equal(await evaluate("['idle', 'workspace', 'action', 'hero'].some(id => native(id) || web(id))"), false,
     'Idle controls must have neither native nor Web glass');
   for (const id of ['idle', 'workspace', 'action']) {
     await hover(id);
     await poll(() => evaluate(`native(${JSON.stringify(id)})`), `Missing native hover glass for ${id}`, chromium);
-    if (id !== 'action') {
-      assert.ok(await evaluate(`transparent(${JSON.stringify(id)})`), `A native hover row must not also paint a Web background: ${id}`);
-    }
+    assert.ok(await evaluate(`transparent(fixture(${JSON.stringify(id)}))`), `A native hover surface must not also paint a Web background: ${id}`);
   }
   assert.ok(await evaluate("native('current') && !native('idle') && !native('workspace')"));
   await evaluate("fixture('usage').setAttribute('aria-expanded', 'false'); fixture('compression').setAttribute('aria-expanded', 'false')");

@@ -1,4 +1,4 @@
-import {glassTarget} from './glass-surface';
+import {glassTarget, nativeGlassCss} from './glass-surface';
 import type {Material} from './preferences';
 import {sidebarStart, sidebarEntry, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
@@ -37,15 +37,11 @@ export function glassSurfaces(bubbleMaterial: Material) {
   ];
   return {
     nativeTargets: targets.map(({native}) => native),
-    css: `@layer dsh-liquid-glass {\n${targets.map(({webCss}) => webCss).join('\n')}\n${surfaceStyles}\n}`,
+    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${targets.map(({webCss}) => webCss).join('\n')}\n${surfaceStyles}\n}`,
   };
 }
 
 const surfaceStyles = `
-:is(${selectedSession}, [data-slot="sidebar"] ${sidebarListRow})[data-dsh-native-glass] {
-  /* A separate DOM tint becomes visible whenever the native glass lags behind the row. */
-  background: transparent !important;
-}
 ${thinkingHeader},
 ${compactionToggle} {
   --dsh-glass-reflection: 7%;
@@ -62,9 +58,6 @@ ${updateButton} {
   z-index: 2;
 }
 @media (hover: hover) {
-  body ${sidebarStart}[data-dsh-native-glass]:not(:disabled, [aria-disabled="true"]):hover {
-    background-color: rgb(0 0 0 / 6%) !important;
-  }
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
       ${sidebarStart}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):hover {

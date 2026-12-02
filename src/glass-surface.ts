@@ -1,5 +1,14 @@
 import type {Material} from './preferences';
 
+const nativeGlass = '[data-dsh-native-glass]';
+
+export const nativeGlassCss = `
+${nativeGlass} {
+  /* A Web fill can drift away from its native glass view when the page scrolls. */
+  background: transparent !important;
+}
+`;
+
 export function glassTarget({selector, pane, material = 'clear', compact, hover = false}: {
   selector: string;
   pane: 'sidebar' | 'chat';
@@ -9,7 +18,7 @@ export function glassTarget({selector, pane, material = 'clear', compact, hover 
 }) {
   const activeSelector = hover ? `:is(${selector}):hover` : selector;
   const nativeHover = hover ? `:not(:where([data-dsh-native-hover="${pane}"] *))` : '';
-  const webCss = glassSurface(`:is(${activeSelector}):not([data-dsh-native-glass])${nativeHover}`, {compact});
+  const webCss = glassSurface(`:is(${activeSelector}):not(${nativeGlass})${nativeHover}`, {compact});
   return {
     native: {selector: activeSelector, pane, material, ...(hover ? {hover} : {})},
     webCss: hover ? `@media (hover: hover) {${webCss}}` : webCss,
