@@ -206,6 +206,8 @@ async function checkChatWindow(evaluate, chromium) {
 async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   const html = `<style>
     [data-row-key][aria-selected="true"], [data-row-key]:hover { background: rgba(100, 75, 135, .4); }
+    #workspace .triangle, #workspace:hover .folder { display: none; }
+    #workspace:hover .triangle { display: inline; }
     #compression:is([aria-expanded="true"], :hover) { background: rgb(60, 46, 76); }
   </style><div class="test_frame" style="display:flex;gap:16px">
     <aside class="test_sidebarCol" data-slot="sidebar" style="width:160px">
@@ -215,7 +217,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
       </nav>
       <div id="current" data-row-key="session:current" aria-selected="true">Active session</div>
       <div id="sidebar-scroll" style="height:48px;overflow:auto">
-        <div id="workspace" data-row-key="workspace:idle" aria-expanded="false" style="height:24px">Workspace</div>
+        <div id="workspace" data-row-key="workspace:idle" aria-expanded="false" style="height:24px"><span class="folder">Folder</span><span class="triangle">Triangle</span> Workspace</div>
         <div id="idle" data-row-key="session:idle" aria-selected="false" style="height:24px">Inactive session</div>
         <div style="height:24px"></div>
       </div>
@@ -294,14 +296,37 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await hover('workspace');
   await poll(() => evaluate("native('workspace') && !native('usage')"),
     'Moving from usage to the workspace must switch native hover glass', chromium);
-  // Keep the old CSS hover style active while the list moves under a stationary pointer.
+  // Control CSS hover independently of the position reported to the renderer.
   await forceHover('#workspace', true);
-  await evaluate("fixture('workspace').setAttribute('aria-expanded', 'true'); fixture('sidebar-scroll').scrollTop = 24");
-  await poll(() => evaluate("native('idle') && !native('workspace')"),
-    'Native hover glass must follow the row under the pointer during scrolling', chromium);
-  assert.ok(await evaluate("transparent(fixture('workspace'))"), 'The stale hover must not paint a solid fill');
+  await hover(null);
+  await evaluate(`
+    const workspace = fixture('workspace');
+    const scroller = fixture('sidebar-scroll');
+    const bounds = workspace.getBoundingClientRect();
+    const pointer = [bounds.left + bounds.width / 2, bounds.top + bounds.height / 2];
+    const triangle = () => getComputedStyle(workspace.querySelector('.triangle')).display !== 'none';
+    workspace.dispatchEvent(new PointerEvent('pointerover', {bubbles:true, pointerType:'mouse', clientX:pointer[0], clientY:pointer[1]}));
+    workspace.setAttribute('aria-expanded', 'true');
+    scroller.scrollTop = 16;
+  `);
+  const nextPaint = () => cdp.call('Runtime.evaluate', {
+    expression: 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))', awaitPromise: true,
+  });
+  await nextPaint();
+  assert.ok(await evaluate("document.elementFromPoint(...pointer) === fixture('idle') && workspace.matches('#workspace:hover') && triangle()"),
+    'Fixture must preserve the old DSH hover while the pointer hits the next row');
+  assert.ok(await evaluate("native('workspace') && !native('idle') && transparent(workspace)"),
+    'Glass must stay with the DSH hover and triangle during scrolling');
   await forceHover('#workspace', false);
-  await evaluate("fixture('sidebar-scroll').scrollTop = 0");
+  await forceHover('#idle', true);
+  await evaluate("scroller.dispatchEvent(new Event('scrollend'))");
+  await poll(() => evaluate("native('idle') && !native('workspace')"),
+    'Glass must switch when DSH moves the hover at scroll end', chromium);
+  assert.ok(await evaluate('!triangle() && transparent(workspace)'), 'The old row must release its glass and triangle together');
+  await forceHover('#idle', false);
+  await evaluate("scroller.dispatchEvent(new Event('scrollend'))");
+  await poll(() => evaluate("!native('idle') && !native('workspace')"), 'Leaving the list must clear hover glass', chromium);
+  await evaluate('scroller.scrollTop = 0');
 
   await hover('compression');
   // Headless mouse dispatch can move the pointer without updating the CSS hover state.
@@ -325,7 +350,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     fixture('hero').setAttribute('aria-expanded', 'true');
   `);
   await hover(null);
-  await cdp.call('Runtime.evaluate', {expression: 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))', awaitPromise: true});
+  await nextPaint();
   await poll(() => evaluate("native('hero')"), 'An open hero menu must retain glass without hover', chromium);
   assert.equal(await evaluate('heroGlassRemoved'), false, 'Changing from hovered to expanded must keep native glass');
   await evaluate('focus(false)');

@@ -432,15 +432,18 @@
     if (pending) { dirty = true; return; }
     if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size && !chatWindows.size) return;
     const roots = findPanes(allowNative);
-    const hovered = allowNative ? hoveredElements() : [];
+    const chatHover = allowNative && roots.has('chat') ? hoveredElements() : [];
     const entries = new Map();
     const activeChatRules = new Set();
     for (const {selector, pane, material, hover} of allowNative ? targets : []) {
       const root = roots.get(pane);
       if (!root) continue;
       let candidates;
-      if (hover) {
-        candidates = hovered.filter(element => root.contains(element) && element.matches(selector));
+      if (hover && pane === 'sidebar') {
+        // DSH uses :hover to show the same row's chevron and actions.
+        candidates = hoverMedia.matches ? root.querySelectorAll(`:is(${selector}):hover`) : [];
+      } else if (hover) {
+        candidates = chatHover.filter(element => root.contains(element) && element.matches(selector));
       } else if (pane === 'chat') {
         activeChatRules.add(selector);
         candidates = chatWindow(root, selector);
@@ -603,6 +606,9 @@
     if (target instanceof Element && target.closest(paneSelectors.sidebar)) queueUpdate();
     else schedule();
   }, {capture: true, passive: true});
+  document.addEventListener('scrollend', ({target}) => {
+    if (target instanceof Element && target.closest(paneSelectors.sidebar)) queueUpdate();
+  }, {capture: true});
   function parseTargets(source) {
     if (!source || source.length > 16_384) return [];
     try {

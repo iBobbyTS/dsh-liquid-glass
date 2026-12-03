@@ -20,7 +20,7 @@ export function glassTarget({selector, pane, material = 'clear', compact, hover 
   const nativeHover = hover ? `:not(:where([data-dsh-native-hover="${pane}"] *))` : '';
   const webCss = glassSurface(`:is(${activeSelector}):not(${nativeGlass})${nativeHover}`, {compact});
   return {
-    // The desktop renderer hit-tests hover targets as their geometry changes.
+    // The desktop renderer resolves hover separately from target eligibility.
     native: {selector, pane, material, ...(hover ? {hover} : {})},
     webCss: hover ? `@media (hover: hover) {${webCss}}` : webCss,
   };
