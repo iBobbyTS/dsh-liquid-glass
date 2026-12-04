@@ -50,6 +50,7 @@
     }
     [data-dsh-native-menu-backing],
     [data-dsh-native-glass][data-menu-material] > :first-child[aria-hidden="true"] { visibility: hidden !important; }
+    body [data-dsh-native-glass][data-menu-material] { background: transparent !important; }
     [data-dsh-native-menu-cutout] { clip-path: var(--dsh-native-menu-cutout); }
   `;
   document.head.append(style);
@@ -547,7 +548,8 @@
       let candidates;
       if (portal === 'menu') {
         const element = document.querySelector(selector);
-        menu = element && describeMenu(root, element);
+        const placement = element && describeMenu(root, element);
+        menu = placement && {...placement, material, tint};
         candidates = menu ? [element] : [];
       } else if (hover && pane === 'sidebar') {
         // DSH uses :hover to show the same row's chevron and actions.
@@ -587,7 +589,7 @@
       chatViewport = viewport;
     }
     const frames = [];
-    const menuFrame = menu && visibleFrame(menu.element, ids.get(menu.element), 'plugins', 'regular');
+    const menuFrame = menu && visibleFrame(menu.element, ids.get(menu.element), 'plugins', menu.material, menu.tint);
     if (menuFrame && !menu.element.contains(document.activeElement) && !menu.element.matches(':hover')) {
       // A dialog or a sibling menu can take the foreground without unmounting this menu.
       menu = null;

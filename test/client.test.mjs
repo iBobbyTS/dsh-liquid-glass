@@ -84,6 +84,8 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       selector: '[data-conversation-region="chat"] [data-message-bubble]', pane: 'chat', material: bubbleMaterial,
     });
     assert.ok(targets.slice(0, -1).every(({material, scope}) => material === (scope === 'plugins' ? 'regular' : 'clear')));
+    const menu = targets.find(({portal}) => portal === 'menu');
+    assert.equal(menu?.tint, '--dsw-menu-surface-fill');
     assert.ok(targets.some(target => target.hover && target.pane === 'sidebar'));
     assert.ok(targets.some(target => target.hover && target.pane === 'chat'));
     for (const {selector, hover, scope} of targets) {
