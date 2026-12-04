@@ -9,6 +9,7 @@
   const pluginBarSelector = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]):has([data-plugin-toolbar]:not([hidden]))';
   const pluginPanelSelector = '[data-plugin-panel]:has([data-plugin-body])';
   const stickyPluginHeaderSelector = '[data-plugin-bar][data-natural] > header[data-window-drag]';
+  const toolbarClipAttribute = 'data-dsh-native-toolbar-clip';
   const menuBackingAttribute = 'data-dsh-native-menu-backing';
   const menuCutoutAttribute = 'data-dsh-native-menu-cutout';
   const centerSelector = '[class$="_centerCol"]';
@@ -20,7 +21,7 @@
   const effectAttributes = new Set([
     'data-dsh-native-glass', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
     'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeHoverAttribute, nativeTabsAttribute,
-    menuBackingAttribute, menuCutoutAttribute,
+    menuBackingAttribute, menuCutoutAttribute, toolbarClipAttribute,
   ]);
   let targetSource = null;
   let targets = [];
@@ -38,8 +39,11 @@
     body [data-dsh-native-fill] { background-color: transparent !important; }
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
     [data-dsh-native-wallpaper="chat"]::before,
-    [data-dsh-native-wallpaper="plugins"]::before,
+    [data-dsh-native-wallpaper="plugins"]:not([data-scrolled])::before,
+    [data-dsh-native-wallpaper="plugins"][data-scrolled]:has([data-plugin-toolbar] [data-dsh-native-glass])::before,
     [data-dsh-native-wallpaper="chat"]::after { opacity: 0 !important; }
+    [data-dsh-native-wallpaper="plugins"][data-scrolled]:has([data-plugin-toolbar] [data-dsh-native-glass])
+      ~ [${toolbarClipAttribute}] { clip-path: inset(attr(${toolbarClipAttribute} px) 0 0); }
     body [data-dsh-native-glass] {
       /* Place the tint above the native material and below DOM content. */
       background: rgb(0 0 0 / 12%) !important;
@@ -80,6 +84,7 @@
   let pointerUpdateQueued = false;
   let nativeTabs = null;
   let nativeMenu = null;
+  let toolbarClipped = new Set();
   let tabsKey = 0;
   let resolutionQuery;
   let observedPixelRatio;
@@ -284,12 +289,12 @@
     if (rgba[3]) return rgba;
   }
 
-  function visibleFrame(element, id, pane, material, tint, clipTop = 0) {
+  function visibleFrame(element, id, pane, material, tint, clipTop = 0, clipBottom = innerHeight) {
     const rect = element.getBoundingClientRect();
     if (rect.width < 8 || rect.height < 8) return;
     const css = getComputedStyle(element);
     if (css.visibility !== 'visible' || Number(css.opacity) === 0) return;
-    let left = 0, top = Math.max(0, clipTop), right = innerWidth, bottom = innerHeight;
+    let left = 0, top = Math.max(0, clipTop), right = innerWidth, bottom = Math.min(innerHeight, clipBottom);
     for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
       const css = getComputedStyle(parent);
       const clipX = /hidden|clip|auto|scroll/.test(css.overflowX);
@@ -409,6 +414,27 @@
     return roots;
   }
 
+  function clipPluginList(bar, stickyBottom) {
+    const next = new Map();
+    if (bar && stickyBottom > 0) {
+      for (const child of bar.parentElement.children) {
+        if (child.hasAttribute('data-plugin-bar')) continue;
+        const bounds = child.getBoundingClientRect();
+        const clip = Math.min(bounds.height, stickyBottom - bounds.top);
+        if (clip > 0) next.set(child, String(clip));
+      }
+    }
+    // AppKit sits behind Chromium. Clip out scrolling content before making
+    // the header fill transparent over the acknowledged native toolbar.
+    for (const element of toolbarClipped) {
+      if (!next.has(element)) element.removeAttribute(toolbarClipAttribute);
+    }
+    for (const [element, clip] of next) {
+      if (element.getAttribute(toolbarClipAttribute) !== clip) element.setAttribute(toolbarClipAttribute, clip);
+    }
+    toolbarClipped = new Set(next.keys());
+  }
+
   // Resolution can change when moving between displays without resizing the sidebar.
   function watchResolution() {
     const pixelRatio = window.devicePixelRatio;
@@ -446,8 +472,7 @@
       const base = getComputedStyle(root).getPropertyValue('--dsw-alias-bg-base').trim();
       add('center', center, base);
       marks.push([center, 'data-dsh-native-fill', ''], [root, 'data-dsh-native-fill', '']);
-      // The sticky header needs its DOM fill to cover content scrolling beneath it.
-      if (pluginBar?.closest('[data-plugin-body]')?.scrollTop === 0) {
+      if (pluginBar) {
         marks.push([pluginBar, 'data-dsh-native-wallpaper', 'plugins'], [pluginBar, nativeHoverAttribute, 'plugins']);
       }
       if (chat) {
@@ -534,9 +559,9 @@
     const header = roots.get('center');
     const pluginPanel = roots.get('plugins');
     const pluginBar = pluginPanel?.querySelector(pluginBarSelector);
-    const toolbarAtRest = pluginBar?.closest('[data-plugin-body]')?.scrollTop === 0;
-    const stickyHeader = pluginPanel?.querySelector(stickyPluginHeaderSelector);
-    const stickyBottom = toolbarAtRest ? 0 : stickyHeader?.getBoundingClientRect().bottom ?? 0;
+    const stickyHeader = pluginPanel?.querySelector(stickyPluginHeaderSelector)?.getBoundingClientRect();
+    const stickyBottom = pluginBar?.parentElement.scrollTop > 0 ? stickyHeader?.bottom ?? 0 : 0;
+    clipPluginList(pluginBar, stickyBottom);
     const hovered = roots.has('chat') || header || pluginPanel ? hoveredElements() : [];
     const entries = new Map();
     const activeChatRules = new Set();
@@ -564,7 +589,6 @@
         candidates = root.querySelectorAll(selector);
       }
       for (const element of candidates) {
-        if (scope && !toolbarAtRest && pluginBar?.contains(element)) continue;
         if (!ids.has(element)) ids.set(element, `region-${++count}`);
         const id = ids.get(element);
         const regionPane = scope ?? (headerHover?.contains(element) ? 'center' : pane);
@@ -606,8 +630,10 @@
       let bounds;
       if (pane === 'chat' && chatGeometry.has(element)) bounds = chatGeometry.get(element);
       else {
-        const clipTop = pane === 'plugins' && !pluginBar?.contains(element) ? stickyBottom : 0;
-        bounds = visibleFrame(element, id, pane, material, tint, clipTop);
+        const inToolbar = pane === 'plugins' && pluginBar?.contains(element);
+        const clipTop = inToolbar ? stickyHeader?.top : pane === 'plugins' ? stickyBottom : 0;
+        const clipBottom = inToolbar ? stickyHeader?.bottom : undefined;
+        bounds = visibleFrame(element, id, pane, material, tint, clipTop, clipBottom);
         if (pane === 'chat') chatGeometry.set(element, bounds);
       }
       if (bounds && pane === 'plugins') {
