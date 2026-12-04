@@ -132,11 +132,15 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
   const regions = requested.map(item => {
     const frame = geometry(item, false);
     const clip = geometry(item.clip);
+    const {tint, level = 0} = item;
     if (typeof item.id !== 'string' || !/^region-[1-9][0-9]{0,8}$/.test(item.id) || ids.has(item.id)
-        || !['clear', 'regular'].includes(item.style)
+        || !['clear', 'regular'].includes(item.style) || (level !== 0 && level !== 1)
+        || (tint !== undefined && (!Array.isArray(tint) || tint.length !== 4 ||
+          tint.some(channel => !Number.isInteger(channel) || channel < 0 || channel > 255)))
         || !Number.isFinite(item.radius) || item.radius < 0) throw new Error('Invalid glass region');
     ids.add(item.id);
-    return {id:item.id, ...frame, clip, style:item.style, dark:item.dark === true, radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
+    return {id:item.id, ...frame, clip, style:item.style, level, dark:item.dark === true,
+      ...(tint ? {tint} : {}), radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
   });
   active.add(window);
   if (!addon.apply(window.getNativeWindowHandle(), JSON.stringify({panes, regions}), images)) {

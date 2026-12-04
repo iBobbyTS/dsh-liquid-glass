@@ -4,6 +4,7 @@
 #include <node_api.h>
 
 @interface PilotClipView : NSView
+@property NSInteger glassLevel;
 @end
 
 @implementation PilotClipView
@@ -292,14 +293,30 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             if (!glass) {
                 clip = [[PilotClipView alloc] initWithFrame:clipFrame];
                 clip.clipsToBounds = YES;
+                clip.glassLevel = [item[@"level"] integerValue];
                 glass = [[NSGlassEffectView alloc] initWithFrame:glassFrame];
                 glass.style = style;
                 [clip addSubview:glass];
-                [layer addSubview:clip];
+                // Keep switch tracks above a row whose glass is created on hover.
+                PilotClipView *above = nil;
+                for (NSView *sibling in layer.subviews) {
+                    if ([sibling isKindOfClass:PilotClipView.class] && ((PilotClipView *)sibling).glassLevel > clip.glassLevel) {
+                        above = (PilotClipView *)sibling;
+                        break;
+                    }
+                }
+                if (above) [layer addSubview:clip positioned:NSWindowBelow relativeTo:above];
+                else [layer addSubview:clip];
                 layer.clips[key] = clip;
                 layer.regions[key] = glass;
             }
             if (glass.style != style) glass.style = style;
+            NSArray<NSNumber *> *rgba = item[@"tint"];
+            NSColor *tint = rgba ? [NSColor colorWithSRGBRed:rgba[0].doubleValue / 255
+                                                      green:rgba[1].doubleValue / 255
+                                                       blue:rgba[2].doubleValue / 255
+                                                      alpha:rgba[3].doubleValue / 255] : nil;
+            if (glass.tintColor != tint && ![glass.tintColor isEqual:tint]) glass.tintColor = tint;
             if (!NSEqualRects(clip.frame, clipFrame)) clip.frame = clipFrame;
             NSAppearance *appearance = [item[@"dark"] boolValue] ? dark : light;
             if (glass.appearance != appearance) glass.appearance = appearance;

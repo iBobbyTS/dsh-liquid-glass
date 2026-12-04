@@ -6,6 +6,13 @@
   const nativeHoverAttribute = 'data-dsh-native-hover';
   const nativeTabsAttribute = 'data-dsh-native-segments';
   const pluginTabsSelector = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]) [data-plugin-header-part="tabs"] > [role="tablist"]';
+  const pluginBarSelector = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]):has([data-plugin-toolbar]:not([hidden]))';
+  const pluginPanelSelector = '[data-plugin-panel]:has([data-plugin-body])';
+  const stickyPluginHeaderSelector = '[data-plugin-bar][data-natural] > header[data-window-drag]';
+  const menuBackingAttribute = 'data-dsh-native-menu-backing';
+  const menuCutoutAttribute = 'data-dsh-native-menu-cutout';
+  const centerSelector = '[class$="_centerCol"]';
+  const conversationHeaderSelector = `${centerSelector} header[data-window-drag]:has([data-conversation-header-corner])`;
   const paneSelectors = {
     sidebar: '[class$="_frame"] > [class$="_sidebarCol"]',
     chat: '[data-conversation-region="chat"][data-content-phase="active"]',
@@ -13,6 +20,7 @@
   const effectAttributes = new Set([
     'data-dsh-native-glass', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
     'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeHoverAttribute, nativeTabsAttribute,
+    menuBackingAttribute, menuCutoutAttribute,
   ]);
   let targetSource = null;
   let targets = [];
@@ -30,6 +38,7 @@
     body [data-dsh-native-fill] { background-color: transparent !important; }
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
     [data-dsh-native-wallpaper="chat"]::before,
+    [data-dsh-native-wallpaper="plugins"]::before,
     [data-dsh-native-wallpaper="chat"]::after { opacity: 0 !important; }
     body [data-dsh-native-glass] {
       /* Place the tint above the native material and below DOM content. */
@@ -39,6 +48,9 @@
       -webkit-backdrop-filter: none !important;
       backdrop-filter: none !important;
     }
+    [data-dsh-native-menu-backing],
+    [data-dsh-native-glass][data-menu-material] > :first-child[aria-hidden="true"] { visibility: hidden !important; }
+    [data-dsh-native-menu-cutout] { clip-path: var(--dsh-native-menu-cutout); }
   `;
   document.head.append(style);
 
@@ -66,6 +78,7 @@
   let pointerPosition;
   let pointerUpdateQueued = false;
   let nativeTabs = null;
+  let nativeMenu = null;
   let tabsKey = 0;
   let resolutionQuery;
   let observedPixelRatio;
@@ -150,20 +163,27 @@
     try { bridge.setPluginTabs(null); } catch { /* The original tab list is already visible. */ }
   }
 
-  function syncPluginTabs(allowNative) {
+  function syncPluginTabs(allowNative, menu) {
     if (!allowNative || !bridge.setPluginTabs || !document.querySelector(`${pluginSelector}[data-dsh-plugin-tabs]`)) {
       clearPluginTabs();
       return;
     }
     const element = document.querySelector(pluginTabsSelector);
-    const scroller = element?.closest('[data-plugin-body]');
-    const geometry = element && !(scroller?.scrollTop > 0) && visibleFrame(element, '', 'plugin-tabs', 'clear');
+    if (element && menu && overlapsMenu(element.getBoundingClientRect(), menu.rect)) {
+      clearPluginTabs();
+      return;
+    }
+    const geometry = element && visibleFrame(element, '', 'plugin-tabs', 'clear');
     if (!geometry) {
       clearPluginTabs();
       return;
     }
     const {x, y, w, h, clip, dark, radius: trackRadius} = geometry;
-    if (x < clip.x || y < clip.y || x + w > clip.x + clip.w + 0.5 || y + h > clip.y + clip.h + 0.5) {
+    // AppKit cannot inherit Chromium's clip-path on the sticky header.
+    const header = element.closest(stickyPluginHeaderSelector)?.getBoundingClientRect();
+    if (x < clip.x || y < clip.y || x + w > clip.x + clip.w + 0.5 || y + h > clip.y + clip.h + 0.5 ||
+        (header && (x < header.left - 0.5 || y < header.top - 0.5 ||
+          x + w > header.right + 0.5 || y + h > header.bottom + 0.5))) {
       clearPluginTabs();
       return;
     }
@@ -246,12 +266,29 @@
     return Array.from(positions).sort((a, b) => a - b).map(n => group.elements[n]);
   }
 
-  function visibleFrame(element, id, pane, material) {
+  let tintContext;
+  function tintComponents(css, tint) {
+    const color = css.getPropertyValue(tint).trim();
+    if (!CSS.supports('color', color)) return;
+    if (!tintContext) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      tintContext = canvas.getContext('2d', {willReadFrequently: true});
+    }
+    tintContext.clearRect(0, 0, 1, 1);
+    tintContext.fillStyle = 'transparent';
+    tintContext.fillStyle = color;
+    tintContext.fillRect(0, 0, 1, 1);
+    const rgba = Array.from(tintContext.getImageData(0, 0, 1, 1).data);
+    if (rgba[3]) return rgba;
+  }
+
+  function visibleFrame(element, id, pane, material, tint, clipTop = 0) {
     const rect = element.getBoundingClientRect();
     if (rect.width < 8 || rect.height < 8) return;
     const css = getComputedStyle(element);
     if (css.visibility !== 'visible' || Number(css.opacity) === 0) return;
-    let left = 0, top = 0, right = innerWidth, bottom = innerHeight;
+    let left = 0, top = Math.max(0, clipTop), right = innerWidth, bottom = innerHeight;
     for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
       const css = getComputedStyle(parent);
       const clipX = /hidden|clip|auto|scroll/.test(css.overflowX);
@@ -283,12 +320,15 @@
       const middle = document.elementFromPoint((visibleLeft + visibleRight) / 2, (visibleTop + visibleBottom) / 2);
       if (!middle || !element.contains(middle)) return;
     }
+    const rgba = tint && tintComponents(css, tint);
+    if (tint && !rgba) return;
     return {
       id, x: rect.left, y: rect.top, w: rect.width, h: rect.height,
       clip: {x: left, y: top, w: right - left, h: bottom - top},
       radius: parseFloat(css.borderTopLeftRadius) || 0,
       dark: document.body.hasAttribute('data-ds-dark-theme'),
       style: material,
+      ...(rgba ? {tint: rgba} : {}),
     };
   }
 
@@ -300,6 +340,42 @@
       if (!decorated.has(element)) element.setAttribute('data-dsh-native-glass', '');
     }
     decorated = elements;
+    if (nativeMenu && !elements.has(nativeMenu.element)) syncMenu(null);
+  }
+
+  function syncMenu(next) {
+    if (nativeMenu?.backing !== next?.backing) nativeMenu?.backing.removeAttribute(menuBackingAttribute);
+    if (nativeMenu && nativeMenu.panel !== next?.panel) {
+      nativeMenu.panel.removeAttribute(menuCutoutAttribute);
+      nativeMenu.panel.style.removeProperty('--dsh-native-menu-cutout');
+    }
+    if (next && (nativeMenu?.panel !== next.panel || nativeMenu.cutout !== next.cutout)) {
+      next.panel.style.setProperty('--dsh-native-menu-cutout', next.cutout);
+      if (nativeMenu?.panel !== next.panel) next.panel.setAttribute(menuCutoutAttribute, '');
+    }
+    if (next && nativeMenu?.backing !== next.backing) next.backing.setAttribute(menuBackingAttribute, '');
+    nativeMenu = next;
+  }
+
+  function describeMenu(panel, element) {
+    const anchor = element.style.getPropertyValue('--dsh-menu-anchor');
+    const backing = Array.from(document.body.querySelectorAll(':scope > [data-menu-backing]'))
+      .find(node => anchor && node.style.getPropertyValue('--dsh-menu-anchor') === anchor);
+    if (!backing) return;
+    const panelRect = panel.getBoundingClientRect();
+    const rect = element.getBoundingClientRect();
+    if (rect.left < panelRect.left || rect.top < panelRect.top ||
+        rect.right > panelRect.right || rect.bottom > panelRect.bottom) return;
+    // AppKit draws below Chromium. Remove the content under the rounded menu
+    // so it cannot show through the native surface or obscure the menu labels.
+    const l = rect.left - panelRect.left, t = rect.top - panelRect.top;
+    const r = rect.right - panelRect.left, b = rect.bottom - panelRect.top;
+    const radius = Math.min(parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0, rect.width / 2, rect.height / 2);
+    const outline = `M0 0H${panelRect.width}V${panelRect.height}H0Z`;
+    const hole = `M${l + radius} ${t}H${r - radius}Q${r} ${t} ${r} ${t + radius}V${b - radius}` +
+      `Q${r} ${b} ${r - radius} ${b}H${l + radius}Q${l} ${b} ${l} ${b - radius}V${t + radius}` +
+      `Q${l} ${t} ${l + radius} ${t}Z`;
+    return {panel, element, backing, rect, cutout: `path(evenodd, "${outline} ${hole}")`};
   }
 
   function wallpaperUrl(value) {
@@ -313,11 +389,21 @@
 
   function findPanes(allowGlass) {
     const roots = new Map();
-    for (const {pane} of targets) {
+    for (const {pane, scope} of targets) {
+      if (scope) continue;
       if (roots.has(pane) || (!allowGlass && pane !== 'sidebar')) continue;
       const element = document.querySelector(paneSelectors[pane]) ?? (pane === 'chat'
         ? document.querySelector('[data-conversation-region="chat"][data-content-phase="hero"]') : null);
       if (element && (allowGlass || canKeepSidebarWallpaper(element))) roots.set(pane, element);
+    }
+    if (allowGlass && targets.some(rule => rule.pane === 'chat' && rule.hover)) {
+      const header = document.querySelector(conversationHeaderSelector);
+      if (header) roots.set('center', header);
+    }
+    if (allowGlass && targets.some(rule => rule.scope === 'plugins')) {
+      // Keep the center backdrop attached throughout sticky-header scrolling.
+      const panel = document.querySelector(pluginPanelSelector);
+      if (panel) roots.set('plugins', panel);
     }
     return roots;
   }
@@ -349,17 +435,27 @@
       return true;
     }
     const chat = roots.get('chat');
-    const center = chat?.closest('[class$="_centerCol"]');
-    if (chat && center) {
-      const root = chat.parentElement;
+    const header = roots.get('center');
+    const pluginPanel = roots.get('plugins');
+    const pluginBar = pluginPanel?.querySelector(pluginBarSelector);
+    const conversation = chat ?? header ?? pluginPanel;
+    const center = conversation?.closest(centerSelector);
+    if (center) {
+      const root = chat || header ? conversation.parentElement : pluginPanel.querySelector('[data-plugin-body]');
       const base = getComputedStyle(root).getPropertyValue('--dsw-alias-bg-base').trim();
-      const before = getComputedStyle(chat, '::before');
-      const after = getComputedStyle(chat, '::after');
       add('center', center, base);
-      add('chat', chat, base, before.display === 'none' ? '' : wallpaperUrl(before.backgroundImage),
-        after.display === 'none' ? '' : after.backgroundColor, before.filter);
-      marks.push([center, 'data-dsh-native-fill', ''], [root, 'data-dsh-native-fill', ''],
-        [chat, 'data-dsh-native-wallpaper', 'chat']);
+      marks.push([center, 'data-dsh-native-fill', ''], [root, 'data-dsh-native-fill', '']);
+      // The sticky header needs its DOM fill to cover content scrolling beneath it.
+      if (pluginBar?.closest('[data-plugin-body]')?.scrollTop === 0) {
+        marks.push([pluginBar, 'data-dsh-native-wallpaper', 'plugins'], [pluginBar, nativeHoverAttribute, 'plugins']);
+      }
+      if (chat) {
+        const before = getComputedStyle(chat, '::before');
+        const after = getComputedStyle(chat, '::after');
+        add('chat', chat, base, before.display === 'none' ? '' : wallpaperUrl(before.backgroundImage),
+          after.display === 'none' ? '' : after.backgroundColor, before.filter);
+        marks.push([chat, 'data-dsh-native-wallpaper', 'chat']);
+      }
     }
     const sidebar = roots.get('sidebar');
     if (sidebar) {
@@ -371,7 +467,10 @@
     }
     if (allowNative) {
       for (const {id} of specs) {
-        if (targets.some(rule => rule.pane === id && rule.hover)) marks.push([roots.get(id), nativeHoverAttribute, id]);
+        const pane = id === 'center' ? 'chat' : id;
+        if (roots.has(id) && targets.some(rule => rule.pane === pane && rule.hover)) {
+          marks.push([roots.get(id), nativeHoverAttribute, pane]);
+        }
       }
     }
     return {specs, marks};
@@ -428,22 +527,34 @@
     watchResolution();
     if (!enabled || waitingForWebPaint) return;
     const allowNative = shouldUseNative();
-    syncPluginTabs(allowNative);
     if (pending) { dirty = true; return; }
     if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size && !chatWindows.size) return;
     const roots = findPanes(allowNative);
-    const chatHover = allowNative && roots.has('chat') ? hoveredElements() : [];
+    const header = roots.get('center');
+    const pluginPanel = roots.get('plugins');
+    const pluginBar = pluginPanel?.querySelector(pluginBarSelector);
+    const toolbarAtRest = pluginBar?.closest('[data-plugin-body]')?.scrollTop === 0;
+    const stickyHeader = pluginPanel?.querySelector(stickyPluginHeaderSelector);
+    const stickyBottom = toolbarAtRest ? 0 : stickyHeader?.getBoundingClientRect().bottom ?? 0;
+    const hovered = roots.has('chat') || header || pluginPanel ? hoveredElements() : [];
     const entries = new Map();
     const activeChatRules = new Set();
-    for (const {selector, pane, material, hover} of allowNative ? targets : []) {
-      const root = roots.get(pane);
-      if (!root) continue;
+    let menu;
+    for (const {selector, pane, scope, material, tint, hover, portal} of allowNative ? targets : []) {
+      const root = roots.get(scope ?? pane);
+      const headerHover = hover && !scope && pane === 'chat' ? header : undefined;
+      if (!root && !headerHover) continue;
       let candidates;
-      if (hover && pane === 'sidebar') {
+      if (portal === 'menu') {
+        const element = document.querySelector(selector);
+        menu = element && describeMenu(root, element);
+        candidates = menu ? [element] : [];
+      } else if (hover && pane === 'sidebar') {
         // DSH uses :hover to show the same row's chevron and actions.
         candidates = hoverMedia.matches ? root.querySelectorAll(`:is(${selector}):hover`) : [];
       } else if (hover) {
-        candidates = chatHover.filter(element => root.contains(element) && element.matches(selector));
+        candidates = hovered.filter(element => (root?.contains(element) || headerHover?.contains(element))
+          && element.matches(selector));
       } else if (pane === 'chat') {
         activeChatRules.add(selector);
         candidates = chatWindow(root, selector);
@@ -451,9 +562,11 @@
         candidates = root.querySelectorAll(selector);
       }
       for (const element of candidates) {
+        if (scope && !toolbarAtRest && pluginBar?.contains(element)) continue;
         if (!ids.has(element)) ids.set(element, `region-${++count}`);
         const id = ids.get(element);
-        if (!entries.has(id)) entries.set(id, {element, pane, material});
+        const regionPane = scope ?? (headerHover?.contains(element) ? 'center' : pane);
+        if (!entries.has(id)) entries.set(id, {element, pane: regionPane, material, tint});
       }
     }
     for (const [selector, group] of chatWindows) {
@@ -474,20 +587,37 @@
       chatViewport = viewport;
     }
     const frames = [];
-    for (const [id, {element, pane, material}] of entries) {
-      if (!paneIds.has(pane)) continue;
+    const menuFrame = menu && visibleFrame(menu.element, ids.get(menu.element), 'plugins', 'regular');
+    if (menuFrame && !menu.element.contains(document.activeElement) && !menu.element.matches(':hover')) {
+      // A dialog or a sibling menu can take the foreground without unmounting this menu.
+      menu = null;
+    }
+    if (menu && menuFrame) {
+      frames.push(menuFrame);
+    } else {
+      menu = null;
+    }
+    syncPluginTabs(allowNative, menu);
+    for (const [id, {element, pane, material, tint}] of entries) {
+      if (element === menu?.element || element.matches('[data-menu-material]')) continue;
+      if (!paneIds.has(pane === 'plugins' ? 'center' : pane)) continue;
       let bounds;
       if (pane === 'chat' && chatGeometry.has(element)) bounds = chatGeometry.get(element);
       else {
-        bounds = visibleFrame(element, id, pane, material);
+        const clipTop = pane === 'plugins' && !pluginBar?.contains(element) ? stickyBottom : 0;
+        bounds = visibleFrame(element, id, pane, material, tint, clipTop);
         if (pane === 'chat') chatGeometry.set(element, bounds);
+      }
+      if (bounds && pane === 'plugins') {
+        if (menu && overlapsMenu({left: bounds.x, top: bounds.y, right: bounds.x + bounds.w, bottom: bounds.y + bounds.h}, menu.rect)) continue;
+        if (element.matches('[role="switch"]')) bounds.level = 1;
       }
       if (bounds) frames.push(bounds);
       if (frames.length === 20) break;
     }
     const backdrop = paneSignature(specs);
     const mode = allowNative ? 'native' : targets.length ? 'web' : 'off';
-    const signature = JSON.stringify([mode, frames, backdrop]);
+    const signature = JSON.stringify([mode, frames, backdrop, menu?.cutout]);
     if (signature === previous) return;
     const version = presentationVersion;
     pending = true;
@@ -549,10 +679,13 @@
       if (shouldUseNative()) {
         for (const id of shown) {
           const entry = entries.get(id);
-          if (entry?.element.isConnected && roots.get(entry.pane)?.contains(entry.element)) active.add(entry.element);
+          if (entry?.element.isConnected && (entry.element === menu?.element || roots.get(entry.pane)?.contains(entry.element))) {
+            active.add(entry.element);
+          }
         }
       }
       synchronizeDecoration(active);
+      syncMenu(menu && active.has(menu.element) ? menu : null);
       if (active.size) nativePresentationVersion = version;
       markPanes(marks);
     } catch (error) {
@@ -567,6 +700,10 @@
       pending = false;
       if (dirty) { dirty = false; schedule(); }
     }
+  }
+
+  function overlapsMenu(rect, menu) {
+    return rect.left < menu.right && rect.right > menu.left && rect.top < menu.bottom && rect.bottom > menu.top;
   }
 
   bridge.onFocusChanged(focusChanged);
@@ -617,6 +754,9 @@
       for (const rule of rules) {
         if (!rule || typeof rule.selector !== 'string' || typeof rule.pane !== 'string' || !Object.hasOwn(paneSelectors, rule.pane)
             || !['clear', 'regular'].includes(rule.material) || (rule.hover !== undefined && typeof rule.hover !== 'boolean')) return [];
+        if (rule.scope !== undefined && (rule.scope !== 'plugins' || rule.pane !== 'chat')) return [];
+        if (rule.portal !== undefined && (rule.portal !== 'menu' || rule.scope !== 'plugins' || rule.hover)) return [];
+        if (rule.tint !== undefined && (typeof rule.tint !== 'string' || !/^--[a-z0-9-]+$/i.test(rule.tint))) return [];
         document.documentElement.matches(rule.selector);
       }
       return rules;

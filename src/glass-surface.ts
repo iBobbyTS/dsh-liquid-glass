@@ -9,20 +9,25 @@ ${nativeGlass} {
 }
 `;
 
-export function glassTarget({selector, pane, material = 'clear', compact, hover = false}: {
+export function glassTarget({selector, pane, scope, material = 'clear', tint, portal, compact, hover = false, nativeOnly = false}: {
   selector: string;
   pane: 'sidebar' | 'chat';
+  scope?: 'plugins';
   material?: Material;
+  tint?: `--${string}`;
+  portal?: 'menu';
   compact?: boolean;
   hover?: boolean;
+  nativeOnly?: boolean;
 }) {
   const activeSelector = hover ? `:is(${selector}):hover` : selector;
   const nativeHover = hover ? `:not(:where([data-dsh-native-hover="${pane}"] *))` : '';
   const webCss = glassSurface(`:is(${activeSelector}):not(${nativeGlass})${nativeHover}`, {compact});
   return {
     // The desktop renderer resolves hover separately from target eligibility.
-    native: {selector, pane, material, ...(hover ? {hover} : {})},
-    webCss: hover ? `@media (hover: hover) {${webCss}}` : webCss,
+    native: {selector, pane, material, ...(scope ? {scope} : {}), ...(tint ? {tint} : {}),
+      ...(portal ? {portal} : {}), ...(hover ? {hover} : {})},
+    webCss: nativeOnly ? '' : hover ? `@media (hover: hover) {${webCss}}` : webCss,
   };
 }
 

@@ -83,13 +83,13 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.deepEqual(targets.at(-1), {
       selector: '[data-conversation-region="chat"] [data-message-bubble]', pane: 'chat', material: bubbleMaterial,
     });
-    assert.ok(targets.slice(0, -1).every(({material}) => material === 'clear'));
+    assert.ok(targets.slice(0, -1).every(({material, scope}) => material === (scope === 'plugins' ? 'regular' : 'clear')));
     assert.ok(targets.some(target => target.hover && target.pane === 'sidebar'));
     assert.ok(targets.some(target => target.hover && target.pane === 'chat'));
-    for (const {selector, hover} of targets) {
+    for (const {selector, hover, scope} of targets) {
       assert.doesNotMatch(selector, /:hover/);
       const webSelector = hover ? `:is(${selector}):hover` : selector;
-      assert.ok(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`));
+      assert.equal(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`), scope !== 'plugins');
     }
     assert.equal(bubble.props.selector, targets.at(-1).selector);
     assert.equal(materialSelect().props.value, bubbleMaterial);
