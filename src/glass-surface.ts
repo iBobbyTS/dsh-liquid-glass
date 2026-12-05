@@ -3,12 +3,26 @@ import type {Material} from './preferences';
 
 const nativeGlass = '[data-dsh-native-glass]';
 export type WebTarget = {selector: string; pane: keyof typeof lensAttributes; material: Material; hover: boolean};
+type EdgeProfile = {top: number[]; bottom: number[]};
+
 // Clear lets the wallpaper show through. Regular uses more of the theme fill to stabilize contrast behind text.
 const webMaterials = {
-  clear: {opacity: '29%', compactOpacity: '21%', highlight: '30%', reflection: '11%', secondaryReflection: '5%', edge: '21%'},
-  regular: {opacity: '59%', compactOpacity: '53%', highlight: '10%', reflection: '9%', secondaryReflection: '4%', edge: '19%'},
+  clear: {
+    opacity: '29%', compactOpacity: '21%', highlight: '30%', sideRim: '5%',
+    edge: {top: [0.85, 0.53, 0.20, 0.08, 0.02, 0], bottom: [0.87, 0.54, 0.20, 0.08, 0.02, 0]},
+    lightEdge: {top: [0.95, 0.75, 0.50, 0.22, 0.04, 0], bottom: [0.96, 0.78, 0.52, 0.21, 0.04, 0]},
+  },
+  regular: {
+    opacity: '59%', compactOpacity: '53%', highlight: '10%', sideRim: '4%',
+    edge: {top: [0.52, 0.31, 0.11, 0.04, 0.01, 0], bottom: [0.57, 0.36, 0.13, 0.04, 0.01, 0]},
+    lightEdge: {top: [0.76, 0.53, 0.29, 0.13, 0.03, 0], bottom: [0.74, 0.50, 0.28, 0.12, 0.03, 0]},
+  },
 };
-const topReflectionStops = [0, 0.5, 1, 2.1, 4, 6];
+const edgeReflectionStops = [0, 0.5, 1, 2.1, 4, 6];
+const darkSidebarEdge = {
+  top: [0.61, 0.33, 0.15, 0.07, 0.03, 0],
+  bottom: [0.64, 0.33, 0.15, 0.07, 0.03, 0],
+};
 
 // The Desktop bridge uses these values to prepare its bitmap before focus changes.
 export const sidebarToneCss = `
@@ -19,10 +33,13 @@ body[data-ds-dark-theme] {
 }
 `;
 
-function clearTopReflection(light: string, strengths: number[]) {
-  const stops = strengths.map((strength, index) =>
-    `color-mix(in srgb, ${light} calc(var(--dsh-glass-reflection, 100%) * ${strength}), transparent) ${topReflectionStops[index]}px`);
-  return `linear-gradient(to bottom, ${stops.join(', ')})`;
+// Both reflections live in one background layer, clipped to the surface's rounded edge.
+function edgeReflection(light: string, {top, bottom}: EdgeProfile) {
+  const stop = (strength: number, position: string) =>
+    `color-mix(in srgb, ${light} calc(var(--dsh-glass-reflection, 100%) * ${strength}), transparent) ${position}`;
+  const topStops = top.map((strength, index) => stop(strength, `${edgeReflectionStops[index]}px`));
+  const bottomStops = bottom.map((strength, index) => stop(strength, `calc(100% - ${edgeReflectionStops[index]}px)`)).reverse();
+  return `linear-gradient(to bottom, ${[...topStops, ...bottomStops].join(', ')})`;
 }
 
 export const nativeGlassCss = `
@@ -66,6 +83,11 @@ function glassSurface(surface: string, pane: WebTarget['pane'], material: Materi
   const rim = 'var(--dsh-glass-edge-shadow, inset 0 0 0 1px)';
   const fill = 'color-mix(in srgb, var(--dsh-glass-surface-fill) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), transparent)';
   const backdrop = `var(--dsh-glass-filter, blur(${blur}) var(--dsh-glass-backdrop-tone,))`;
+  const lowerReflection = (shape: string, strength: string) =>
+    `radial-gradient(ellipse ${shape} at bottom right, color-mix(in srgb, ${light} ${strength}, transparent), transparent)`;
+  const softReflection = material === 'regular' ? `radial-gradient(ellipse 72px 22px at top left,
+    color-mix(in srgb, ${light} var(--dsh-glass-reflection, 9%), transparent), transparent), ${lowerReflection('60px 18px', '4%')}`
+    : lowerReflection('60px 18px', '5%');
   const fallback = `
     background: var(--dsh-glass-fallback, var(--dsw-alias-bg-layer-1, Canvas)) !important;
     border-color: var(--dsh-glass-edge, var(--dsw-alias-border-l2, transparent)) !important;
@@ -78,22 +100,19 @@ function glassSurface(surface: string, pane: WebTarget['pane'], material: Materi
   --dsh-glass-base-opacity: ${compact ? '73%' : '79%'};
 }
 ` : '';
-  const clearPalette = material === 'clear' ? `
-${surface} {
-  --dsh-glass-top-reflection: ${clearTopReflection(light, [0.64, 0.44, 0.16, 0.06, 0.01, 0])};
-}
+  const lightPalette = `
 :where(body:not([data-ds-dark-theme])) ${surface} {
-  --dsh-glass-top-reflection: ${clearTopReflection(light, [0.71, 0.73, 0.23, 0.09, 0.02, 0])};
+  --dsh-glass-edge-reflection: ${edgeReflection(light, tone.lightEdge)};
+  ${material === 'clear' ? `
   --dsh-glass-base-fill: color-mix(in srgb, ${base}, ${light} 69%);
   --dsh-glass-base-opacity: ${compact ? tone.compactOpacity : '31.5%'};
-  background:
-    var(--dsh-glass-top-reflection),
-    radial-gradient(ellipse 75% 12px at 72% bottom,
-      color-mix(in srgb, ${light} 11%, transparent), transparent),
-    ${fill} !important;
+  --dsh-glass-soft-reflection: radial-gradient(ellipse 75% 12px at 72% bottom,
+    color-mix(in srgb, ${light} 11%, transparent), transparent);
   box-shadow: 0 0 0 0.65px color-mix(in srgb, var(--dsw-alias-label-primary, CanvasText) 11%, transparent),
-    ${rim} color-mix(in srgb, ${light} 34%, transparent) !important;
+    ${rim} color-mix(in srgb, ${light} ${tone.sideRim}, transparent) !important;` : ''}
 }
+`;
+  const lightClearLens = material === 'clear' ? `
 :where(body:not([data-ds-dark-theme])) ${surface}:where([${lensAttributes.sidebar}], [${lensAttributes.chat}]) {
   --dsh-glass-refraction-finish: url(#${lightClearToneId});
 }
@@ -106,29 +125,30 @@ ${surface} {
   --dsh-glass-base-opacity: var(--dsh-glass-sidebar-opacity);
   --dsh-glass-backdrop-tone: var(--dsh-glass-sidebar-filter);
   --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);
-  --dsh-glass-top-reflection: ${clearTopReflection(light, [0.58, 0.26, 0.15, 0.07, 0.03, 0])};
+  --dsh-glass-edge-reflection: ${edgeReflection(light, darkSidebarEdge)};
   background-origin: border-box !important;
 }
 ` : '';
   const css = `
 ${surface} {
+  --dsh-glass-edge-reflection: ${edgeReflection(light, tone.edge)};
+  --dsh-glass-soft-reflection: ${softReflection};
   --dsh-glass-base-fill: color-mix(in srgb, ${base}, ${light} ${tone.highlight});
   --dsh-glass-surface-fill: var(--dsh-glass-fill, var(--dsh-glass-base-fill));
   --dsh-glass-base-opacity: ${opacity};
   background:
-    var(--dsh-glass-top-reflection, radial-gradient(ellipse 72px 22px at top left,
-      color-mix(in srgb, ${light} var(--dsh-glass-reflection, ${tone.reflection}), transparent), transparent)),
-    radial-gradient(ellipse 60px 18px at bottom right,
-      color-mix(in srgb, ${light} ${tone.secondaryReflection}, transparent), transparent),
+    var(--dsh-glass-edge-reflection),
+    var(--dsh-glass-soft-reflection),
     ${fill} !important;
   border-color: transparent !important;
   -webkit-backdrop-filter: ${backdrop} !important;
   backdrop-filter: ${backdrop} !important;
   box-shadow: ${shadow},
-    ${rim} color-mix(in srgb, ${light} ${tone.edge}, transparent) !important;
+    ${rim} color-mix(in srgb, ${light} ${tone.sideRim}, transparent) !important;
 }
 ${darkRegular}
-${clearPalette}
+${lightPalette}
+${lightClearLens}
 ${darkSidebarClear}
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   ${surface} {${fallback}}
