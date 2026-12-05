@@ -121,13 +121,21 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
     return {x:x*zoom, y:y*zoom, w:w*zoom, h:h*zoom};
   }
   const images = [];
+  let sidebarHandoff;
   const panes = requestedPanes.map(item => {
     if (!['center','chat','sidebar'].includes(item.id)) throw new Error('Invalid backdrop');
     const png = item.png;
     if (png != null && (geometryOnly || !(png instanceof Uint8Array) || png.byteLength > 16_000_000)) throw new Error('Invalid backdrop image');
+    const handoff = item.handoffPng;
+    if (handoff != null && (item.id !== 'sidebar' || png == null ||
+        !(handoff instanceof Uint8Array) || handoff.byteLength > 16_000_000)) {
+      throw new Error('Invalid sidebar handoff image');
+    }
+    if (item.id === 'sidebar') sidebarHandoff = handoff;
     images.push(png == null ? null : Buffer.from(png));
-    return {id:item.id, ...geometry(item)};
+    return {id:item.id, ...geometry(item), ...(item.id === 'sidebar' && png != null ? {replaceHandoff:true} : {})};
   });
+  if (sidebarHandoff) images.push(Buffer.from(sidebarHandoff));
   const ids = new Set();
   const regions = requested.map(item => {
     const frame = geometry(item, false);
@@ -140,7 +148,8 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
         || !Number.isFinite(item.radius) || item.radius < 0) throw new Error('Invalid glass region');
     ids.add(item.id);
     return {id:item.id, ...frame, clip, style:item.style, level, dark:item.dark === true,
-      ...(tint ? {tint} : {}), radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
+      ...(tint ? {tint} : {}), sidebarHandoff:item.sidebarHandoff === true && item.style === 'clear' && !tint,
+      radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
   });
   active.add(window);
   if (!addon.apply(window.getNativeWindowHandle(), JSON.stringify({panes, regions}), images)) {

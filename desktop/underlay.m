@@ -3,8 +3,17 @@
 #import <objc/runtime.h>
 #include <node_api.h>
 
+@interface PilotSidebarHandoff : NSView
+@property CAGradientLayer *highlight;
+@end
+
+@implementation PilotSidebarHandoff
+- (BOOL)isFlipped { return YES; }
+@end
+
 @interface PilotClipView : NSView
 @property NSInteger glassLevel;
+@property PilotSidebarHandoff *handoff;
 @end
 
 @implementation PilotClipView
@@ -15,11 +24,48 @@
 @property NSMutableDictionary<NSString *, NSImageView *> *images;
 @property NSMutableDictionary<NSString *, NSView *> *regions;
 @property NSMutableDictionary<NSString *, PilotClipView *> *clips;
+@property id sidebarHandoffContents;
+@property BOOL applicationResigning;
+- (void)syncHandoff;
 @end
 
 @implementation PilotUnderlay
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+    NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[NSWindowDidResignKeyNotification, NSWindowDidBecomeKeyNotification]) {
+        if (self.window) [notifications removeObserver:self name:name object:self.window];
+        if (newWindow) [notifications addObserver:self selector:@selector(keyWindowChanged:) name:name object:newWindow];
+    }
+    for (NSNotificationName name in @[NSApplicationWillResignActiveNotification, NSApplicationDidBecomeActiveNotification]) {
+        if (self.window) [notifications removeObserver:self name:name object:NSApp];
+        if (newWindow) [notifications addObserver:self selector:@selector(appActivationChanged:) name:name object:NSApp];
+    }
+    [super viewWillMoveToWindow:newWindow];
+}
+- (void)appActivationChanged:(NSNotification *)notification {
+    self.applicationResigning = [notification.name isEqualToString:NSApplicationWillResignActiveNotification];
+    [self syncHandoff];
+}
+- (void)keyWindowChanged:(NSNotification *)notification {
+    [self syncHandoff];
+}
+- (void)syncHandoff {
+    // AppKit changes the glass appearance on resign-key, before Electron can paint.
+    // Swap to the prepared wallpaper in the same native transaction.
+    if (!self.sidebarHandoffContents) return;
+    BOOL showHandoff = self.window && (self.applicationResigning || !self.window.isKeyWindow);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (NSString *key in self.clips) {
+        PilotSidebarHandoff *handoff = self.clips[key].handoff;
+        if (!handoff) continue;
+        float opacity = showHandoff ? 1 : 0;
+        if (handoff.layer.opacity != opacity) handoff.layer.opacity = opacity;
+    }
+    [CATransaction commit];
+}
 @end
 
 static char association;
@@ -32,6 +78,59 @@ static napi_value JsBoolean(napi_env env, BOOL result) {
 static NSRect Frame(NSDictionary *item) {
     return NSMakeRect([item[@"x"] doubleValue], [item[@"y"] doubleValue],
                       [item[@"w"] doubleValue], [item[@"h"] doubleValue]);
+}
+
+static NSImage *DecodeImage(napi_env env, napi_value images, uint32_t index) {
+    napi_value png;
+    bool isBuffer = false;
+    void *bytes = NULL;
+    size_t length = 0;
+    if (napi_get_element(env, images, index, &png) != napi_ok ||
+        napi_is_buffer(env, png, &isBuffer) != napi_ok || !isBuffer ||
+        napi_get_buffer_info(env, png, &bytes, &length) != napi_ok) return nil;
+    return [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
+}
+
+static void UpdateSidebarHandoff(PilotClipView *clip, NSView *glass, id contents, NSRect sidebar, CGFloat radius) {
+    if (!contents) {
+        [clip.handoff removeFromSuperview];
+        clip.handoff = nil;
+        return;
+    }
+    PilotSidebarHandoff *handoff = clip.handoff;
+    if (!handoff) {
+        handoff = [[PilotSidebarHandoff alloc] initWithFrame:glass.frame];
+        handoff.layer = [CALayer layer];
+        handoff.wantsLayer = YES;
+        handoff.layer.masksToBounds = YES;
+        handoff.layer.borderWidth = 1;
+        handoff.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.18].CGColor;
+        handoff.layer.opacity = 0;
+        CAGradientLayer *highlight = [CAGradientLayer layer];
+        highlight.startPoint = CGPointMake(0.5, 0);
+        highlight.endPoint = CGPointMake(0.5, 1);
+        highlight.colors = @[
+            (__bridge id)[NSColor colorWithWhite:1 alpha:0.55].CGColor,
+            (__bridge id)[NSColor colorWithWhite:1 alpha:0.28].CGColor,
+            (__bridge id)[NSColor colorWithWhite:1 alpha:0.15].CGColor,
+            (__bridge id)[NSColor colorWithWhite:1 alpha:0.07].CGColor,
+            (__bridge id)[NSColor colorWithWhite:1 alpha:0.03].CGColor,
+            (__bridge id)[NSColor colorWithWhite:1 alpha:0].CGColor,
+        ];
+        highlight.locations = @[@0, @(0.5 / 6), @(1.0 / 6), @(2.1 / 6), @(4.0 / 6), @1];
+        [handoff.layer addSublayer:highlight];
+        handoff.highlight = highlight;
+        [clip addSubview:handoff positioned:NSWindowAbove relativeTo:glass];
+        clip.handoff = handoff;
+    }
+    if (!NSEqualRects(handoff.frame, glass.frame)) handoff.frame = glass.frame;
+    handoff.layer.cornerRadius = radius;
+    handoff.highlight.frame = CGRectMake(0, 0, NSWidth(handoff.bounds), 6);
+    NSRect rect = NSOffsetRect(glass.frame, NSMinX(clip.frame) - NSMinX(sidebar), NSMinY(clip.frame) - NSMinY(sidebar));
+    // Sample the shared texture at the region's position in the sidebar, even while scrolling.
+    handoff.layer.contentsRect = CGRectMake(NSMinX(rect) / NSWidth(sidebar), NSMinY(rect) / NSHeight(sidebar),
+        NSWidth(rect) / NSWidth(sidebar), NSHeight(rect) / NSHeight(sidebar));
+    if (handoff.layer.contents != contents) handoff.layer.contents = contents;
 }
 
 @interface PilotTabButton : NSButton
@@ -250,6 +349,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
         layer.frame = root.bounds;
 
         NSMutableSet *keptImages = [NSMutableSet set];
+        NSRect sidebarFrame = NSZeroRect;
         for (NSUInteger index = 0; index < panes.count; index++) {
             NSDictionary *pane = panes[index];
             NSString *key = pane[@"id"];
@@ -263,17 +363,20 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 else [layer addSubview:imageView positioned:NSWindowBelow relativeTo:nil];
             }
             imageView.frame = Frame(pane);
-            napi_value png;
-            bool hasBuffer = false;
-            if (napi_get_element(env, args[2], (uint32_t)index, &png) == napi_ok &&
-                napi_is_buffer(env, png, &hasBuffer) == napi_ok && hasBuffer &&
-                napi_get_buffer_info(env, png, &bytes, &length) == napi_ok) {
-                imageView.image = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
+            NSImage *decoded = DecodeImage(env, args[2], (uint32_t)index);
+            if (decoded) imageView.image = decoded;
+            if ([key isEqualToString:@"sidebar"]) {
+                sidebarFrame = imageView.frame;
+                if ([pane[@"replaceHandoff"] boolValue]) {
+                    NSImage *handoff = DecodeImage(env, args[2], (uint32_t)panes.count);
+                    layer.sidebarHandoffContents = (__bridge id)[handoff CGImageForProposedRect:NULL context:nil hints:nil];
+                }
             }
             if (!imageView.image) return JsBoolean(env, NO);
             [keptImages addObject:key];
         }
 
+        if (NSIsEmptyRect(sidebarFrame)) layer.sidebarHandoffContents = nil;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         NSMutableSet *keptRegions = [NSMutableSet set];
@@ -323,6 +426,9 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             if (!NSEqualRects(glass.frame, glassFrame)) glass.frame = glassFrame;
             CGFloat radius = [item[@"radius"] doubleValue];
             if (glass.cornerRadius != radius) glass.cornerRadius = radius;
+            if (clip.handoff || (layer.sidebarHandoffContents && [item[@"sidebarHandoff"] boolValue])) {
+                UpdateSidebarHandoff(clip, glass, [item[@"sidebarHandoff"] boolValue] ? layer.sidebarHandoffContents : nil, sidebarFrame, radius);
+            }
             [keptRegions addObject:key];
         }
         for (NSString *key in layer.regions.allKeys) {
@@ -336,6 +442,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             [layer.images[key] removeFromSuperview];
             [layer.images removeObjectForKey:key];
         }
+        [layer syncHandoff];
         [CATransaction commit];
         return JsBoolean(env, YES);
     }

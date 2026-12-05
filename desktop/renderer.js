@@ -394,6 +394,8 @@
       radius: parseFloat(css.borderTopLeftRadius) || 0,
       dark: document.body.hasAttribute('data-ds-dark-theme'),
       style: material,
+      ...(pane === 'sidebar' && material === 'clear' && !tint &&
+        css.getPropertyValue('--dsh-glass-clear-highlight-mix').trim() !== '0%' ? {sidebarHandoff: true} : {}),
       ...(rgba ? {tint: rgba} : {}),
     };
   }
@@ -483,7 +485,7 @@
   function describePanes(roots, allowNative) {
     const specs = [];
     const marks = [];
-    function add(id, element, fill, image = '', tint = '', filter = '') {
+    function add(id, element, fill, image = '', tint = '', filter = '', handoff = null) {
       if (!element) return;
       const bounds = element.getBoundingClientRect();
       const x = Math.max(0, bounds.left), y = Math.max(0, bounds.top);
@@ -492,8 +494,8 @@
       const scale = id === 'sidebar' ? window.devicePixelRatio : 1;
       const pixelWidth = image ? Math.max(1, Math.round(w * scale)) : 1;
       const pixelHeight = image ? Math.max(1, Math.round(h * scale)) : 1;
-      const key = JSON.stringify([pixelWidth, pixelHeight, fill, image, tint, filter]);
-      specs.push({id, x, y, w, h, key, pixelWidth, pixelHeight, fill, image, tint, filter});
+      const key = JSON.stringify([pixelWidth, pixelHeight, fill, image, tint, filter, handoff]);
+      specs.push({id, x, y, w, h, key, pixelWidth, pixelHeight, fill, image, tint, filter, handoff});
       return true;
     }
     const chat = roots.get('chat');
@@ -521,9 +523,15 @@
     const sidebar = roots.get('sidebar');
     if (sidebar) {
       const css = getComputedStyle(sidebar);
-      const visible = add('sidebar', sidebar, css.getPropertyValue('--dsw-specific-sidebar-fill').trim(),
-        wallpaperUrl(css.getPropertyValue('--dsh-glass-sidebar-picture')),
-        css.getPropertyValue('--dsh-glass-sidebar-scrim').trim());
+      const picture = wallpaperUrl(css.getPropertyValue('--dsh-glass-sidebar-picture'));
+      const filter = css.getPropertyValue('--dsh-glass-sidebar-filter').trim();
+      const opacity = parseFloat(css.getPropertyValue('--dsh-glass-sidebar-opacity')) / 100;
+      const highlight = css.getPropertyValue('--dsh-glass-sidebar-highlight').trim();
+      const base = css.getPropertyValue('--dsh-glass-fill').trim() || css.getPropertyValue('--dsw-alias-bg-layer-1').trim() || 'Canvas';
+      const handoff = picture && filter && highlight && opacity > 0 && opacity <= 1
+        ? {filter, opacity, fill: `color-mix(in srgb, white ${highlight}, ${base})`} : null;
+      const visible = add('sidebar', sidebar, css.getPropertyValue('--dsw-specific-sidebar-fill').trim(), picture,
+        css.getPropertyValue('--dsh-glass-sidebar-scrim').trim(), '', handoff);
       if (visible) marks.push([sidebar, 'data-dsh-native-wallpaper', 'sidebar']);
     }
     if (allowNative) {
@@ -578,7 +586,7 @@
 
   async function paint(spec) {
     const cached = wallpaperCache.get(spec.id);
-    if (cached?.key === spec.key) return cached.png;
+    if (cached?.key === spec.key) return cached;
     const canvas = document.createElement('canvas');
     canvas.width = spec.pixelWidth;
     canvas.height = spec.pixelHeight;
@@ -614,9 +622,25 @@
         URL.revokeObjectURL(url);
       }
     }
+    let handoffPng;
+    if (spec.handoff) {
+      const tinted = document.createElement('canvas');
+      tinted.width = canvas.width;
+      tinted.height = canvas.height;
+      const tone = tinted.getContext('2d', {alpha:false});
+      tone.filter = spec.handoff.filter;
+      tone.drawImage(canvas, 0, 0);
+      tone.filter = 'none';
+      tone.globalAlpha = spec.handoff.opacity;
+      tone.fillStyle = spec.handoff.fill;
+      tone.fillRect(0, 0, tinted.width, tinted.height);
+      const prepared = await new Promise(resolve => tinted.toBlob(resolve));
+      if (prepared) handoffPng = new Uint8Array(await prepared.arrayBuffer());
+    }
     releaseWallpaper(cached);
-    wallpaperCache.set(spec.id, {key:spec.key, png, image});
-    return png;
+    const entry = {key:spec.key, png, image, handoffPng};
+    wallpaperCache.set(spec.id, entry);
+    return entry;
   }
 
   async function update() {
@@ -763,10 +787,11 @@
         if (!response.ok) throw new Error(response.error);
         shown = response.ids;
       } else {
-        const panes = await Promise.all(specs.map(async ({id,x,y,w,h,key,...colors}) => ({
-          id,x,y,w,h,
-          png: installedPanes.get(id)?.key === key ? null : await paint({id,key,...colors}),
-        })));
+        const panes = await Promise.all(specs.map(async ({id,x,y,w,h,key,...colors}) => {
+          if (installedPanes.get(id)?.key === key) return {id,x,y,w,h};
+          const {png, handoffPng} = await paint({id,key,...colors});
+          return {id,x,y,w,h,png,handoffPng};
+        }));
         if (version !== presentationVersion) {
           dirty = true;
           return;

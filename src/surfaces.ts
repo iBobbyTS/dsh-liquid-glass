@@ -1,4 +1,4 @@
-import {glassTarget, nativeGlassCss} from './glass-surface';
+import {glassTarget, nativeGlassCss, sidebarToneCss} from './glass-surface';
 import type {Material} from './preferences';
 import {sidebarStart, sidebarEntry, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
@@ -65,7 +65,7 @@ export function glassSurfaces(bubbleMaterial: Material) {
   return {
     nativeTargets: targets.map(({native}) => native),
     webTargets: targets.flatMap(({web}) => web ? [web] : []),
-    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${targets.map(({webCss}) => webCss).join('\n')}\n${surfaceStyles}\n}`,
+    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${sidebarToneCss}${targets.map(({webCss}) => webCss).join('\n')}\n${surfaceStyles}\n}`,
   };
 }
 
@@ -95,9 +95,14 @@ ${thinkingHeader} {
   /* The wallpaper is in AppKit and unavailable to Chromium's backdrop filter. */
   --dsh-glass-filter: none !important;
 }
+${selectedSession}, ${sidebarRows} {
+  /* The host's transparent inline borders inset a shadow from the glass silhouette. */
+  --dsh-glass-edge-shadow: 0 0 0 0.65px;
+}
 ${updateButton} {
   --dsh-glass-fill: var(--dsh-glass-update-fill, #4D96AD);
   --dsh-glass-opacity: 24%;
+  --dsh-glass-clear-highlight-mix: 0%;
 
   position: relative;
   z-index: 2;
@@ -110,7 +115,7 @@ ${updateButton} {
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
       ${sidebarStart}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):hover {
-        background-color: color-mix(in srgb, var(--dsh-glass-fill, var(--dsh-glass-base-fill)) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), rgb(255 255 255 / 6%)) !important;
+        background-color: color-mix(in srgb, var(--dsh-glass-surface-fill) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), rgb(255 255 255 / 6%)) !important;
       }
     }
   }

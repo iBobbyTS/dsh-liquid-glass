@@ -103,6 +103,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   await poll(() => evaluate('!!document.querySelector(".test_sidebarCol")'), 'Missing sidebar fixture', chromium);
   await evaluate(`
     const sidebar = document.querySelector('aside'), button = sidebar.querySelector('button');
+    document.body.setAttribute('data-ds-dark-theme', '');
     const startupCover = document.createElement('div');
     startupCover.style.cssText = 'position:fixed;z-index:5;inset:0 0 auto;height:90px';
     document.body.append(startupCover);
@@ -130,6 +131,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       return css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none';
     };
     let nativePanes = [];
+    const sidebarUploads = [];
     let paintTurn = 0;
     const handoffs = [];
     const tick = () => { paintTurn++; requestAnimationFrame(tick); };
@@ -147,6 +149,9 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       },
       show: async (frames, panes) => {
         nativePanes = panes.map(pane => pane.id);
+        for (const pane of panes) {
+          if (pane.id === 'sidebar' && pane.png) sidebarUploads.push(Boolean(pane.handoffPng?.length));
+        }
         calls.push(panes.length ? 'upload' : 'clear');
         handoffs.push([frames.length ? 'install' : 'remove', paintTurn]);
         return frames.map(f => f.id);
@@ -171,6 +176,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   assert.ok(await evaluate("handoffs.every(([event, , wallpaper]) => event !== 'web' || !wallpaper)"),
     'The sidebar must never suppress Web wallpaper while its primary control is still waiting for glass');
   assert.equal(await evaluate('webGlass() || webWallpaper()'), false, 'The Web button and wallpaper must yield to AppKit');
+  assert.deepEqual(await evaluate('sidebarUploads'), [true], 'The dark themed sidebar must stage its transition bitmap with the wallpaper');
   await evaluate(`
     calls.length = 0;
     handoffs.length = 0;
@@ -206,13 +212,15 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   assert.equal(await evaluate('webWallpaper()'), false, 'A canceled blur handoff must not expose Web wallpaper after focus settles');
   await evaluate("calls.length = 0; sidebar.style.removeProperty('--dsh-glass-sidebar-picture')");
   await poll(() => evaluate("calls.includes('upload')"), 'The stock sidebar did not replace the themed backdrop', chromium);
+  assert.deepEqual(await evaluate('sidebarUploads'), [true, false],
+    'Focus changes must reuse the same bitmap and the stock sidebar must discard it');
   await evaluate('focus(false)');
   await poll(() => evaluate('!marked() && !glass() && !nativePanes.includes("sidebar")'),
     'The blurred stock sidebar must reveal its original vibrancy', chromium);
   assert.deepEqual(await evaluate('nativePanes'), ['center', 'chat'], 'The opaque center should remain backed by AppKit');
   await evaluate("calls.length = 0; style.dataset.dshNativeTargets = '[]'");
   await poll(() => evaluate("!marked() && !glass() && calls.includes('clear')"), 'Disable did not release backdrop', chromium);
-  await evaluate('document.querySelector(".warm_centerCol").remove(); focus(true)');
+  await evaluate('document.querySelector(".warm_centerCol").remove(); document.body.removeAttribute("data-ds-dark-theme"); focus(true)');
   await checkChatWindow(evaluate, chromium);
   await checkInteractiveSurfaces(cdp, evaluate, chromium);
   await checkPluginTabs(cdp, evaluate, chromium);
@@ -335,7 +343,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
         <div id="nav" class="test_panelEntry"><button aria-current="page">Navigation</button></div>
         <button id="tool" class="test_panelRow" aria-expanded="true">Sidebar tool</button>
       </nav>
-      <div id="current" data-row-key="session:current" aria-selected="true">Active session</div>
+      <div id="current" data-row-key="session:current" aria-selected="true" style="border-inline:3px solid transparent">Active session</div>
       <div id="sidebar-scroll" style="height:48px;overflow:auto">
         <div id="workspace" data-row-key="workspace:idle" aria-expanded="false" style="height:24px"><span class="folder">Folder</span><span class="triangle">Triangle</span> Workspace</div>
         <div id="idle" data-row-key="session:idle" aria-selected="false" style="height:24px">Inactive session</div>
@@ -478,7 +486,23 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     'Blur must restore Web glass in both panes', chromium);
   await hover('workspace');
   await poll(() => evaluate("web('workspace') && !native('workspace')"), 'Blur must restore hover-only Web glass', chromium);
-  console.log('Verified native Clear target states, hover and Web handoff in both panes.');
+  await evaluate(`
+    const hasSidebarTone = id => getComputedStyle(fixture(id)).backdropFilter.includes('brightness(');
+    document.body.setAttribute('data-ds-dark-theme', '');
+  `);
+  assert.ok(await evaluate("hasSidebarTone('current') && hasSidebarTone('workspace') && !hasSidebarTone('hero')"),
+    'The dark palette must calibrate both selected and hovered sidebar Clear without changing chat Clear');
+  assert.ok(await evaluate(`['current', 'workspace'].every(id => {
+    const {boxShadow} = getComputedStyle(fixture(id));
+    return boxShadow !== 'none' && !boxShadow.includes('inset');
+  }) && getComputedStyle(fixture('current')).borderLeftWidth === '3px'`),
+    'Rows with transparent inline borders must draw one rim around the outside of the Web glass');
+  assert.ok(await evaluate("getComputedStyle(fixture('update')).getPropertyValue('--dsh-glass-clear-highlight-mix').trim() === '0%'"),
+    'The update button must keep its accent fill');
+  await evaluate("document.body.removeAttribute('data-ds-dark-theme')");
+  assert.ok(await evaluate("!hasSidebarTone('current') && !hasSidebarTone('workspace')"),
+    'The light sidebar must keep its existing Clear calibration');
+  console.log('Verified native Clear target states, hover, Web handoff and dark sidebar calibration.');
 }
 
 async function checkPluginTabs(cdp, evaluate, chromium) {
