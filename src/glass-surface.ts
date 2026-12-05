@@ -150,6 +150,14 @@ ${darkRegular}
 ${lightPalette}
 ${lightClearLens}
 ${darkSidebarClear}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+    ${surface} {
+      /* Use a circular arc to match AppKit more closely while keeping the DSH radius. */
+      corner-shape: round !important;
+    }
+  }
+}
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   ${surface} {${fallback}}
 }

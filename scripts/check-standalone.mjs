@@ -583,13 +583,27 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
     fixture.id = 'web-glass-fixture';
     fixture.style.cssText = 'position:fixed;z-index:100000;left:40px;top:80px;width:200px;height:160px;overflow:auto';
     fixture.dataset.conversationRegion = 'chat';
-    fixture.innerHTML = '<div id="web-glass-bubble" data-message-bubble style="height:40px;border-radius:12px">Bubble</div>' +
-      '<div data-turn-tail><div data-clock="end"><button id="web-glass-hover">Copy</button></div></div>' +
+    fixture.innerHTML = '<div id="web-glass-bubble" data-message-bubble style="height:40px;border-radius:12px;corner-shape:superellipse(1.5)">Bubble</div>' +
+      '<div data-turn-tail><div data-clock="end"><button id="web-glass-hover" style="border-radius:9999px;corner-shape:superellipse(1.5)">Copy</button></div></div>' +
       '<div style="height:1500px"></div><div id="web-glass-offscreen" data-message-bubble style="height:40px">Offscreen</div>';
     document.body.append(fixture);
   })()`);
   await poll(() => evaluate(lensInstalled('#web-glass-bubble', bubbleMaterial)),
     `Visible bubbles did not install the shared Web ${bubbleMaterial} lens`, chromium);
+  const supportsCornerShape = await evaluate('CSS.supports("corner-shape", "round")');
+  const cornerStyle = selector => evaluate(`(() => {
+    const css = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
+    return [css.cornerShape === 'superellipse(1)' ? 'round' : css.cornerShape, css.borderTopLeftRadius];
+  })()`);
+  if (supportsCornerShape) {
+    assert.deepEqual(await cornerStyle('#web-glass-bubble'), ['round', '12px']);
+    await cdp.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-transparency', value: 'reduce'}]});
+    try {
+      assert.deepEqual(await cornerStyle('#web-glass-bubble'), ['superellipse(1.5)', '12px']);
+    } finally {
+      await cdp.call('Emulation.setEmulatedMedia', {features: []});
+    }
+  }
   assert.ok(await evaluate(`!document.querySelector('#web-glass-offscreen').hasAttribute('data-dsh-bubble-lens') &&
     !document.querySelector('#web-glass-hover').hasAttribute('data-dsh-bubble-lens')`), 'Idle and offscreen controls must not get lenses');
   const {x, y} = await evaluate(`(() => {
@@ -598,6 +612,7 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   })()`);
   await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   await poll(() => evaluate(lensInstalled('#web-glass-hover')), 'Hover did not install the shared lens on a message action', chromium);
+  if (supportsCornerShape) assert.deepEqual(await cornerStyle('#web-glass-hover'), ['round', '9999px']);
   await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 0, y: 0});
   await poll(() => evaluate("!document.querySelector('#web-glass-hover').hasAttribute('data-dsh-bubble-lens')"),
     'The hover-only lens was not released', chromium);
