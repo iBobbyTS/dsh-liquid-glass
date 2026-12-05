@@ -36,7 +36,7 @@ const pluginSwitch = `${pluginCards} button[role="switch"]:not(:disabled, [aria-
 const addPluginMenu = `body:has(${addPluginGroup} button[aria-expanded="true"]:not(:disabled)) > [data-menu-material][role="menu"][class*="_addMenu"]`;
 
 const sharedTargets = [
-  glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true}),
+  glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true, anchor: true}),
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
   glassTarget({selector: `${sidebarRows}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}`, pane: 'sidebar', compact: true, hover: true}),

@@ -78,7 +78,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.equal(style.props['data-dsh-liquid-glass'], '');
     const targets = JSON.parse(style.props['data-dsh-native-targets']);
     assert.deepEqual(targets[0], {
-      selector: 'button[class$="_newSession"][aria-label]:has([class*="_newSessionLabel"])', pane: 'sidebar', material: 'clear',
+      selector: 'button[class$="_newSession"][aria-label]:has([class*="_newSessionLabel"])', pane: 'sidebar', material: 'clear', anchor: true,
     });
     assert.deepEqual(targets.at(-1), {
       selector: '[data-conversation-region="chat"] [data-message-bubble]', pane: 'chat', material: bubbleMaterial,

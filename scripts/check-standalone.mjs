@@ -90,7 +90,10 @@ async function devTools(url) {
 async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   const html = `<style data-dsh-liquid-glass></style>
     <div class="test_frame"><aside class="test_sidebarCol" style="height:80px">
-      <button class="test_newSession" aria-label="New session"><span class="test_newSessionLabel">New session</span></button></aside></div>`;
+      <button class="test_newSession" aria-label="New session"><span class="test_newSessionLabel">New session</span></button></aside>
+      <div class="warm_centerCol" style="--dsw-alias-bg-base:#232034"><section>
+        <div id="warm-chat" data-conversation-region="chat" data-content-phase="active" style="height:80px"></div>
+      </section></div></div>`;
   await cdp.call('Page.navigate', {url: 'data:text/html,' + encodeURIComponent(html)});
   async function evaluate(expression) {
     const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true});
@@ -100,11 +103,25 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   await poll(() => evaluate('!!document.querySelector(".test_sidebarCol")'), 'Missing sidebar fixture', chromium);
   await evaluate(`
     const sidebar = document.querySelector('aside'), button = sidebar.querySelector('button');
+    const startupCover = document.createElement('div');
+    startupCover.style.cssText = 'position:fixed;z-index:5;inset:0 0 auto;height:90px';
+    document.body.append(startupCover);
     const style = document.querySelector('style'), calls = [];
     const rules = ${JSON.stringify(targets)};
     style.dataset.dshNativeTargets = JSON.stringify(rules);
     style.textContent = ${JSON.stringify(css)};
-    sidebar.style.setProperty('--dsh-glass-sidebar-picture', 'url("' + document.createElement('canvas').toDataURL() + '")');
+    const wallpaper = document.createElement('canvas');
+    wallpaper.width = 120;
+    wallpaper.height = 80;
+    const ctx = wallpaper.getContext('2d');
+    ctx.fillStyle = '#302550';
+    ctx.fillRect(0, 0, 60, 80);
+    ctx.fillStyle = '#b7a6e1';
+    ctx.fillRect(60, 0, 60, 80);
+    sidebar.style.setProperty('--dsh-glass-sidebar-picture', 'url("' + wallpaper.toDataURL() + '")');
+    sidebar.style.setProperty('background', 'var(--dsh-glass-sidebar-picture) center / cover');
+    const webWallpaper = () => ['data:image/png', 'blob:'].some(source => getComputedStyle(sidebar).backgroundImage.includes(source));
+    const webSamplesWallpaper = () => webWallpaper() && getComputedStyle(button).backdropFilter !== 'none';
     const marked = () => sidebar.hasAttribute('data-dsh-native-wallpaper');
     const glass = () => button.hasAttribute('data-dsh-native-glass');
     const webGlass = () => getComputedStyle(button).backgroundImage.includes('radial-gradient');
@@ -112,13 +129,14 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       const css = getComputedStyle(element);
       return css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none';
     };
-    const updates = new MutationObserver(records => calls.push(...records.map(() => 'marker')));
+    let nativePanes = [];
     let paintTurn = 0;
     const handoffs = [];
     const tick = () => { paintTurn++; requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
-    new MutationObserver(() => handoffs.push([glass() ? 'native' : 'web', paintTurn]))
-      .observe(button, {attributes: true, attributeFilter: ['data-dsh-native-glass']});
+    const transitions = new MutationObserver(() => handoffs.push([glass() ? 'native' : 'web', paintTurn, marked()]));
+    transitions.observe(button, {attributes: true, attributeFilter: ['data-dsh-native-glass']});
+    transitions.observe(sidebar, {attributes: true, attributeFilter: ['data-dsh-native-wallpaper']});
     let focus, selectPluginTab, nativePluginTabs, acceptPluginTabs = true;
     window.dshGlassPilot = {
       available: async () => true, focused: async () => true, onFocusChanged: fn => { focus = fn; },
@@ -127,26 +145,51 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
         nativePluginTabs = acceptPluginTabs ? config : null;
         return acceptPluginTabs && config !== null;
       },
-      show: async (frames, panes) => { calls.push(panes.length ? 'upload' : 'clear'); return frames.map(f => f.id); },
+      show: async (frames, panes) => {
+        nativePanes = panes.map(pane => pane.id);
+        calls.push(panes.length ? 'upload' : 'clear');
+        handoffs.push([frames.length ? 'install' : 'remove', paintTurn]);
+        return frames.map(f => f.id);
+      },
       updateGeometry: (frames, panes) => {
+        nativePanes = panes.map(pane => pane.id);
         calls.push(panes.length ? 'geometry' : 'clear');
         handoffs.push([frames.length ? 'install' : 'remove', paintTurn]);
         return {ok:true, ids:frames.map(f => f.id)};
       }
     };
   `);
-  assert.ok(await evaluate('webGlass()'), 'The package must style New Session before the bridge claims it');
+  assert.ok(await evaluate('webGlass() && webSamplesWallpaper()'), 'Web glass must initially sample the sidebar wallpaper');
   await evaluate(renderer);
+  await poll(() => evaluate(`calls.includes('upload') && calls.includes('geometry') &&
+    paintTurn >= handoffs.find(([event]) => event === 'remove')[1] + 4`),
+    'AppKit did not stage a backdrop behind the startup cover', chromium);
+  assert.ok(await evaluate('!marked() && !glass() && webSamplesWallpaper()'),
+    'A cold sidebar must keep its Web wallpaper and glass until AppKit can draw the primary button');
+  await evaluate('startupCover.remove()');
   await poll(() => evaluate('marked() && glass()'), 'Failed to install sidebar wallpaper', chromium);
-  assert.equal(await evaluate('webGlass()'), false, 'Web glass must yield to native glass');
+  assert.ok(await evaluate("handoffs.every(([event, , wallpaper]) => event !== 'web' || !wallpaper)"),
+    'The sidebar must never suppress Web wallpaper while its primary control is still waiting for glass');
+  assert.equal(await evaluate('webGlass() || webWallpaper()'), false, 'The Web button and wallpaper must yield to AppKit');
   await evaluate(`
     calls.length = 0;
     handoffs.length = 0;
-    updates.observe(sidebar, {attributes:true, attributeFilter:['data-dsh-native-wallpaper']});
     focus(false);
   `);
-  await poll(() => evaluate("!glass() && calls.includes('geometry')"), 'Glass did not release on blur', chromium);
-  assert.ok(await evaluate('webGlass()'), 'The packaged Web style must resume on blur');
+  await poll(() => evaluate('!glass()'), 'Glass did not release on blur', chromium);
+  assert.ok(await evaluate('webGlass() && webSamplesWallpaper() && !marked()'),
+    'On blur, both the Web glass and its wallpaper must be visible to Chromium');
+  assert.ok(await evaluate(`getComputedStyle(sidebar).backgroundImage.includes('blob:') &&
+    getComputedStyle(sidebar).backgroundColor === 'rgba(0, 0, 0, 0)'`),
+    'The first Web paint must use the prepared wallpaper without an opaque fill over the AppKit backing');
+  await evaluate("sidebar.style.backgroundImage = 'none'");
+  assert.ok(await evaluate('webSamplesWallpaper()'), 'A delayed theme background must not interrupt Web glass sampling');
+  await evaluate("sidebar.style.background = 'var(--dsh-glass-sidebar-picture) center / cover'");
+  await poll(() => evaluate("calls.includes('geometry')"), 'AppKit did not remove its glass views after Web paint', chromium);
+  assert.deepEqual(await evaluate('nativePanes'), ['center', 'chat', 'sidebar'],
+    'The AppKit backdrop must stay attached beneath the visible Web sidebar and chat wallpapers');
+  assert.equal(await evaluate('document.querySelector("#warm-chat").hasAttribute("data-dsh-native-wallpaper")'), false,
+    'The retained AppKit backdrop must not suppress the Web chat wallpaper');
   assert.ok(await evaluate(`
     handoffs.find(([event]) => event === 'remove')[1] - handoffs.find(([event]) => event === 'web')[1] >= 2
   `), 'Web glass must get a paint opportunity before the native view is removed');
@@ -155,10 +198,21 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   assert.ok(await evaluate(`
     handoffs.find(([event]) => event === 'native')[1] - handoffs.find(([event]) => event === 'install')[1] >= 2
   `), 'Native glass must get a presentation opportunity before Web glass is dropped');
-  assert.deepEqual(await evaluate("calls.filter(call => call !== 'geometry')"), [],
-    'Focus changes must preserve the installed wallpaper and its DOM marker');
-  await evaluate("style.dataset.dshNativeTargets = '[]'");
+  assert.equal(await evaluate('webWallpaper()'), false, 'The sidebar must yield its wallpaper after AppKit has painted');
+  assert.equal(await evaluate("calls.some(call => call === 'clear' || call === 'upload')"), false,
+    'A focus cycle must reuse the installed background images');
+  await evaluate(`focus(false); focus(true); focus(false); focus(true)`);
+  await poll(() => evaluate('marked() && glass()'), 'Rapid focus changes left the sidebar in the wrong mode', chromium);
+  assert.equal(await evaluate('webWallpaper()'), false, 'A canceled blur handoff must not expose Web wallpaper after focus settles');
+  await evaluate("calls.length = 0; sidebar.style.removeProperty('--dsh-glass-sidebar-picture')");
+  await poll(() => evaluate("calls.includes('upload')"), 'The stock sidebar did not replace the themed backdrop', chromium);
+  await evaluate('focus(false)');
+  await poll(() => evaluate('!marked() && !glass() && !nativePanes.includes("sidebar")'),
+    'The blurred stock sidebar must reveal its original vibrancy', chromium);
+  assert.deepEqual(await evaluate('nativePanes'), ['center', 'chat'], 'The opaque center should remain backed by AppKit');
+  await evaluate("calls.length = 0; style.dataset.dshNativeTargets = '[]'");
   await poll(() => evaluate("!marked() && !glass() && calls.includes('clear')"), 'Disable did not release backdrop', chromium);
+  await evaluate('document.querySelector(".warm_centerCol").remove(); focus(true)');
   await checkChatWindow(evaluate, chromium);
   await checkInteractiveSurfaces(cdp, evaluate, chromium);
   await checkPluginTabs(cdp, evaluate, chromium);
