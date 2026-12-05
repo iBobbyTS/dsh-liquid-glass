@@ -80,7 +80,7 @@ bash desktop/build-pilot.sh "/Applications/DeepSeek Harness.app" "/absolute/path
 
 第三个参数可选，指定已构建的昔涟主题目录，便于并装对比。此命令编译 AppKit 模块、接入 Electron 桥接，并把插件嵌入 App。App 拿到单实例锁后加载内嵌插件，保留 Profile 中已有配置。
 
-支持原生时会自动启用。窗口失焦时控件材质回退到 Web，主题通过壁纸变量提供的侧栏背景继续由原生层绘制。开启高对比度或减少透明度时，背景和材质一起回退到 Web。「设置 → Liquid Glass」可选择用户气泡的 **Clear** 或 **Regular**，也可同时关闭 Web 和原生玻璃。
+支持原生时会自动启用。窗口失焦时，支持 Web 的控件回退到新版 Clear 或 Regular，侧栏壁纸仍可由原生层绘制。插件页的原生专用控件此时恢复 DSH 样式。开启高对比度或减少透明度时，Web 玻璃使用不透明底色。「设置 → Liquid Glass」可选择用户气泡的 **Clear** 或 **Regular**，也可同时关闭 Web 和原生玻璃。
 
 使用隔离 Profile 和本地模拟模型时，从终端显式启动测试模式。
 
@@ -90,7 +90,7 @@ DSH_GLASS_PILOT_TEST=1 "/path/to/DeepSeek Harness.app/Contents/MacOS/DeepSeek Ha
 
 测试模式默认使用 `~/Library/Application Support/DSH Liquid Glass Pilot`。可用 `DSH_GLASS_PILOT_STATE` 指定独立测试目录。
 
-插件用 `glassTarget()` 为控件声明选择器和区域，同时生成原生目标与 Web 回退样式。`hover: true` 让玻璃只在鼠标悬停时显示。原生材质默认是 Clear，可以按控件指定。当前侧栏与聊天区的玻璃控件均使用 Clear，用户气泡的材质单独取自设置。桌面层负责追踪状态、切换、裁剪和绘制。修改控件规则可单独构建插件。分发更新后的内嵌版本时需要重打包并签名桌面 App。
+插件用 `glassTarget()` 为控件声明选择器和区域，同时生成原生目标与 Web 回退样式。`hover: true` 让玻璃只在鼠标悬停时显示。原生材质默认是 Clear，可以按控件指定。当前侧栏与聊天区的玻璃控件均使用 Clear，用户气泡的材质单独取自设置。侧栏、聊天控件和用户气泡共用同一套 Web 材质。支持 SVG 背景滤镜的客户端只为可见控件和悬停行生成折射图，其余支持背景滤镜的客户端用同一材质配合模糊。桌面层负责追踪原生状态、切换、裁剪和绘制。修改控件规则可单独构建插件。分发更新后的内嵌版本时需要重打包并签名桌面 App。
 
 主题可继承 DSH 默认配色，或为插件提供 `--dsh-glass-fill`、`--dsh-glass-light`、`--dsh-glass-fallback`、`--dsh-glass-edge`。原生侧栏的可选壁纸信息为 `--dsh-glass-sidebar-picture` 与 `--dsh-glass-sidebar-scrim`。
 

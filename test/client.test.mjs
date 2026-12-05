@@ -18,14 +18,14 @@ function load(storage, react = React, page = {}) {
   });
 }
 
-test('Client registers standalone surfaces, sidebar refraction and settings', () => {
+test('Client registers shared Web surfaces and settings', () => {
   const registered = new Map();
   const client = load({getItem: () => null, setItem() {}});
   client.apply({slots: {
     inject: (name, callback) => callback(),
     register: (slot, component) => registered.set(slot.name, {slot, component}),
   }});
-  assert.deepEqual([...registered.keys()], ['shell.overlay', 'sidebar.footer.action', 'settings.section', 'plugins.detail.actions']);
+  assert.deepEqual([...registered.keys()], ['shell.overlay', 'settings.section', 'plugins.detail.actions']);
   assert.equal(registered.get('settings.section').slot.label, 'Liquid Glass');
   assert.equal(typeof registered.get('shell.overlay').component, 'function');
 });
@@ -54,7 +54,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
   const storage = {getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value)};
   const react = {
     ...React, useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
-    useId: () => 'test-lens',
+    useId: () => 'test-lens', useMemo: create => create(),
     useState: () => [false, () => {}], useEffect: () => {},
   };
   function mount() {
@@ -69,12 +69,11 @@ test('Client pairs native targets with Web fallback and preserves independent ma
 
   let components = mount();
   const surfaces = () => components.get('shell.overlay')();
-  const sidebar = () => components.get('sidebar.footer.action')();
   const settings = () => components.get('settings.section')();
   const materialSelect = () => settings().props.children[2].props.children.at(-1);
   function checkEnabled(bubbleMaterial) {
     assert.ok(checkbox(settings).props.checked);
-    const [style, bubble] = surfaces().props.children;
+    const [style, refraction] = surfaces().props.children;
     assert.equal(style.type, 'style');
     assert.equal(style.props['data-dsh-liquid-glass'], '');
     const targets = JSON.parse(style.props['data-dsh-native-targets']);
@@ -94,22 +93,25 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       const webSelector = hover ? `:is(${selector}):hover` : selector;
       assert.equal(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`), scope !== 'plugins');
     }
-    assert.equal(bubble.props.selector, targets.at(-1).selector);
-    assert.equal(bubble.props.material, bubbleMaterial);
+    const webTargets = JSON.parse(JSON.stringify(refraction.props.targets));
+    assert.deepEqual(webTargets, targets.filter(target => target.scope !== 'plugins')
+      .map(({selector, pane, material, hover = false}) => ({selector, pane, material, hover})));
+    const bubbleSelector = webTargets.at(-1).selector;
     assert.equal(materialSelect().props.value, bubbleMaterial);
-    const bubbleRule = `:is(${bubble.props.selector}):not([data-dsh-native-glass]) {`;
+    const bubbleRule = `:is(${bubbleSelector}):not([data-dsh-native-glass]) {`;
     const bubbleStart = style.props.children.indexOf(bubbleRule);
     assert.ok(bubbleStart >= 0);
     const bubbleCss = style.props.children.slice(bubbleStart);
     const opacity = Number(bubbleCss.match(/--dsh-glass-base-opacity: (\d+)%;/)[1]);
     assert.ok(bubbleMaterial === 'clear' ? opacity < 50 : opacity > 50);
-    const darkOpacity = bubbleCss.match(/:where\(body\[data-ds-dark-theme\]\)[^{]+\{\s*--dsh-glass-base-opacity: (\d+)%;/);
+    const bubbleRules = bubbleCss.split('\n}\n').filter(rule => rule.includes(bubbleSelector)).join('\n}\n') + '\n}';
+    const darkOpacity = bubbleRules.match(/:where\(body\[data-ds-dark-theme\]\)[^{]+\{\s*--dsh-glass-base-opacity: (\d+)%;/);
     if (bubbleMaterial === 'regular') assert.ok(Number(darkOpacity?.[1]) > opacity);
     else assert.equal(darkOpacity, null);
-    const lightLensRule = bubbleCss.match(/:where\(body:not\(\[data-ds-dark-theme\]\)\)[^{]+:where\(\[data-dsh-bubble-lens\]\) \{[^}]*--dsh-glass-refraction-finish: url\(#([^)]*)\)/);
-    const {type: filters, props: filterProps} = bubble.type(bubble.props);
-    const lens = {id: 'test-lens', map: 'data:image/png;base64,', width: 32, height: 24};
-    const [defs] = filters({...filterProps, lenses: [lens]}).props.children.props.children;
+    const lightLensRule = bubbleRules.match(/:where\(body:not\(\[data-ds-dark-theme\]\)\)[^{]+:where\(\[data-dsh-sidebar-lens\], \[data-dsh-bubble-lens\]\) \{[^}]*--dsh-glass-refraction-finish: url\(#([^)]*)\)/);
+    const {type: filters} = refraction.type(refraction.props);
+    const lens = {id: 'test-lens', map: 'data:image/png;base64,', width: 32, height: 24, material: bubbleMaterial};
+    const [defs] = filters({lenses: [lens]}).props.children;
     const [toneFilter] = defs.props.children;
     assert.equal(toneFilter ? toneFilter.props.id : null, lightLensRule?.[1] ?? null);
     assert.equal(Boolean(toneFilter), bubbleMaterial === 'clear');
@@ -129,8 +131,6 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       }
     }
     assert.equal(settings().props.children[3].props.children, '当前使用 Web 玻璃。');
-    assert.ok(bubble);
-    assert.ok(sidebar());
   }
 
   checkEnabled('regular');
@@ -141,13 +141,11 @@ test('Client pairs native targets with Web fallback and preserves independent ma
   checkbox(settings).props.onChange({target: {checked: false}});
   assert.equal(checkbox(settings).props.checked, false);
   assert.equal(surfaces(), null);
-  assert.equal(sidebar(), null);
   assert.equal(stored.get('dsh-liquid-glass-enabled-v1'), 'false');
 
   components = mount();
   assert.equal(checkbox(settings).props.checked, false);
   assert.equal(surfaces(), null);
-  assert.equal(sidebar(), null);
   checkbox(settings).props.onChange({target: {checked: true}});
   checkEnabled('regular');
 });

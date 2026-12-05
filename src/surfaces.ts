@@ -35,7 +35,7 @@ const pluginCards = '[data-plugin-panel] :is([data-plugin-package], [data-plugin
 const pluginSwitch = `${pluginCards} button[role="switch"]:not(:disabled, [aria-disabled="true"])`;
 const addPluginMenu = `body:has(${addPluginGroup} button[aria-expanded="true"]:not(:disabled)) > [data-menu-material][role="menu"][class*="_addMenu"]`;
 
-const clearTargets = [
+const sharedTargets = [
   glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true}),
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
@@ -59,11 +59,12 @@ const clearTargets = [
 
 export function glassSurfaces(bubbleMaterial: Material) {
   const targets = [
-    ...clearTargets,
+    ...sharedTargets,
     glassTarget({selector: userBubble, pane: 'chat', material: bubbleMaterial}),
   ];
   return {
     nativeTargets: targets.map(({native}) => native),
+    webTargets: targets.flatMap(({web}) => web ? [web] : []),
     css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${targets.map(({webCss}) => webCss).join('\n')}\n${surfaceStyles}\n}`,
   };
 }

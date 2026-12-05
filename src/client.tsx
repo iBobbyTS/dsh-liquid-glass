@@ -1,8 +1,7 @@
-import React, {useEffect, useState, useSyncExternalStore} from 'react';
+import React, {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import type {ComponentType} from 'react';
-import {BubbleRefraction} from './bubble-refraction';
-import {SidebarRefraction} from './sidebar-refraction';
-import {glassSurfaces, userBubble} from './surfaces';
+import {WebRefraction} from './web-refraction';
+import {glassSurfaces} from './surfaces';
 import {enabledKey, materialKey, readMaterial, supportsNative, type Material} from './preferences';
 import {RepackAction} from './repack-client';
 
@@ -43,19 +42,14 @@ export function apply(ctx: ClientContext) {
 
   function GlassSurfaces() {
     const {enabled, bubbleMaterial} = useSyncExternalStore(subscribe, snapshot);
+    const {nativeTargets, webTargets, css} = useMemo(() => glassSurfaces(bubbleMaterial), [bubbleMaterial]);
     if (!enabled) return null;
-    const {nativeTargets, css} = glassSurfaces(bubbleMaterial);
     return <>
       <style data-dsh-liquid-glass="" data-dsh-plugin-tabs="" data-dsh-native-targets={JSON.stringify(nativeTargets)}>
         {`:root { --dsh-glass-native-material: ${bubbleMaterial}; }\n` + css}
       </style>
-      <BubbleRefraction selector={userBubble} material={bubbleMaterial}/>
+      <WebRefraction key={bubbleMaterial} targets={webTargets}/>
     </>;
-  }
-
-  function SidebarGlass() {
-    const {enabled} = useSyncExternalStore(subscribe, snapshot);
-    return enabled ? <SidebarRefraction/> : null;
   }
 
   function GlassSettings() {
@@ -87,7 +81,6 @@ export function apply(ctx: ClientContext) {
   const register = (name: string, id: string, order: number, component: ComponentType, label?: string) =>
     ctx.slots.inject(name, () => ctx.slots.register({name, id, order, label}, component));
   register('shell.overlay', 'dsh-liquid-glass-surfaces', 10, GlassSurfaces);
-  register('sidebar.footer.action', 'dsh-liquid-glass-sidebar', 91, SidebarGlass);
   register('settings.section', 'dsh-liquid-glass-settings', 26, GlassSettings, 'Liquid Glass');
   ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({
     name: 'plugins.detail.actions', id: 'dsh-liquid-glass-repack', order: 0,

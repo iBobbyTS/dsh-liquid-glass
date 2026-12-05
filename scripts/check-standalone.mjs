@@ -485,6 +485,47 @@ async function checkPluginTabs(cdp, evaluate, chromium) {
     'More must fall back to DSH styling on blur', chromium);
 }
 
+async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
+  async function evaluate(expression) {
+    const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true});
+    assert.ok(!exceptionDetails, exceptionDetails?.exception?.description);
+    return result.value;
+  }
+  const lensInstalled = (selector, material = 'clear') => `(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    const id = element?.getAttribute('data-dsh-bubble-lens') ?? element?.getAttribute('data-dsh-sidebar-lens');
+    const backdrop = element && getComputedStyle(element).backdropFilter;
+    return Boolean(id?.includes('-' + ${JSON.stringify(material)} + '-') && document.getElementById(id) && backdrop.includes(id));
+  })()`;
+  await poll(() => evaluate(lensInstalled('[data-slot="sidebar"] button[class$="_newSession"]')),
+    'The real sidebar did not install the shared Web lens', chromium);
+
+  await evaluate(`(() => {
+    const fixture = document.createElement('div');
+    fixture.id = 'web-glass-fixture';
+    fixture.style.cssText = 'position:fixed;z-index:100000;left:40px;top:80px;width:200px;height:160px;overflow:auto';
+    fixture.dataset.conversationRegion = 'chat';
+    fixture.innerHTML = '<div id="web-glass-bubble" data-message-bubble style="height:40px;border-radius:12px">Bubble</div>' +
+      '<div data-turn-tail><div data-clock="end"><button id="web-glass-hover">Copy</button></div></div>' +
+      '<div style="height:1500px"></div><div id="web-glass-offscreen" data-message-bubble style="height:40px">Offscreen</div>';
+    document.body.append(fixture);
+  })()`);
+  await poll(() => evaluate(lensInstalled('#web-glass-bubble', bubbleMaterial)),
+    `Visible bubbles did not install the shared Web ${bubbleMaterial} lens`, chromium);
+  assert.ok(await evaluate(`!document.querySelector('#web-glass-offscreen').hasAttribute('data-dsh-bubble-lens') &&
+    !document.querySelector('#web-glass-hover').hasAttribute('data-dsh-bubble-lens')`), 'Idle and offscreen controls must not get lenses');
+  const {x, y} = await evaluate(`(() => {
+    const {left, top, width, height} = document.querySelector('#web-glass-hover').getBoundingClientRect();
+    return {x: left + width / 2, y: top + height / 2};
+  })()`);
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  await poll(() => evaluate(lensInstalled('#web-glass-hover')), 'Hover did not install the shared lens on a message action', chromium);
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 0, y: 0});
+  await poll(() => evaluate("!document.querySelector('#web-glass-hover').hasAttribute('data-dsh-bubble-lens')"),
+    'The hover-only lens was not released', chromium);
+  await evaluate("document.querySelector('#web-glass-fixture').remove()");
+}
+
 export async function checkStandalone(scratch, archive, manifest) {
   assert.equal(process.platform, 'darwin', 'Standalone installation check requires macOS with the official DSH Desktop and Chrome');
   const app = resolve(process.env.DSH_GLASS_STOCK_APP || '/Applications/DeepSeek Harness.app');
@@ -552,6 +593,7 @@ export async function checkStandalone(scratch, archive, manifest) {
       return pages.find(page => page.type === 'page' && page.url === 'about:blank');
     }, 'Dedicated Chrome tab did not start', chromium);
     cdp = await devTools(target.webSocketDebuggerUrl);
+    await cdp.call('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
     const navigation = await cdp.call('Page.navigate', {url});
     assert.equal(navigation.errorText, undefined);
     await poll(async () => {
@@ -561,7 +603,11 @@ export async function checkStandalone(scratch, archive, manifest) {
       });
       return result?.value === true;
     }, 'Standalone Client did not mount on the real DSH web page', chromium);
-    console.log('The real DSH Client rendered the standalone Liquid Glass surface without the native bridge.');
+    await checkStandaloneRefraction(cdp, chromium, 'clear');
+    await cdp.call('Runtime.evaluate', {expression: "localStorage.setItem('dsh-liquid-glass-material-v1', 'regular')"});
+    await cdp.call('Page.reload');
+    await checkStandaloneRefraction(cdp, chromium, 'regular');
+    console.log('The real DSH Client installed both bubble materials and kept shared Clear lenses on sidebar and hovered controls without the native bridge.');
     const renderer = readFileSync(join(profile, 'node_modules', manifest.name, 'desktop/renderer.js'), 'utf8');
     const {result} = await cdp.call('Runtime.evaluate', {returnByValue: true, expression: `(() => {
       const style = document.querySelector('style[data-dsh-liquid-glass]');

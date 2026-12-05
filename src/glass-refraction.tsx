@@ -1,12 +1,9 @@
 import React from 'react';
 import type {Material} from './preferences';
 
-export function supportsDesktopRefraction() {
-  return Boolean((window as Window & {dshDesktopBoot?: unknown}).dshDesktopBoot)
-    && CSS.supports('backdrop-filter', 'url(#dsh-lens)');
-}
-
-export type Lens = {id: string; map: string; width: number; height: number};
+export type Lens = {id: string; map: string; width: number; height: number; material: Material};
+// Keep the markers that the installed Desktop renderer excludes from its DOM observer.
+export const lensAttributes = {sidebar: 'data-dsh-sidebar-lens', chat: 'data-dsh-bubble-lens'};
 const displacementScale = 64;
 export const lightClearToneId = 'dsh-light-clear-tone';
 
@@ -46,7 +43,7 @@ function roundedNormalComponent(distance: number, softness: number) {
   return blend * blend / (4 * softness);
 }
 
-export function createDisplacementMap(width: number, height: number, radius: number, material: Material = 'clear') {
+export function createDisplacementMap(width: number, height: number, radius: number, material: Material) {
   const canvas = document.createElement('canvas');
   const mapWidth = Math.min(width, 1024);
   const mapHeight = Math.min(height, 1024);
@@ -98,38 +95,32 @@ export function createDisplacementMap(width: number, height: number, radius: num
   return canvas.toDataURL();
 }
 
-export function RefractionFilters({marker, lenses, lensAttribute, lightClear = false}: {
-  marker?: React.Ref<SVGSVGElement>;
-  lenses: Lens[];
-  lensAttribute: string;
-  lightClear?: boolean;
-}) {
-  return <svg ref={marker} aria-hidden="true" width="0" height="0" style={{position: 'absolute'}}>
-    {!!lenses.length && <>
-      <defs>
-        {lightClear && <filter id={lightClearToneId} colorInterpolationFilters="sRGB">
-          <feComponentTransfer>
-            <feFuncR type="table" tableValues={lightClearToneCurve}/>
-            <feFuncG type="table" tableValues={lightClearToneCurve}/>
-            <feFuncB type="table" tableValues={lightClearToneCurve}/>
-          </feComponentTransfer>
-          <feColorMatrix type="matrix" values={lightClearMatrix}/>
-        </filter>}
-        {lenses.map(lens => <filter key={lens.id} id={lens.id} x="0" y="0" width={lens.width} height={lens.height}
-          filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
-          <feImage href={lens.map} preserveAspectRatio="none" x="0" y="0" width={lens.width} height={lens.height} result="rim"/>
-          <feDisplacementMap in="SourceGraphic" in2="rim" scale={displacementScale} xChannelSelector="R" yChannelSelector="G"/>
-        </filter>)}
-      </defs>
-      <style>{`
-        @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
-          ${lenses.map(lens => `
-            [${lensAttribute}="${lens.id}"] {
-              --dsh-glass-filter: url(#${lens.id}) var(--dsh-glass-refraction-finish, blur(0.8px));
-            }
-          `).join('')}
-        }
-      `}</style>
-    </>}
+export function RefractionFilters({lenses}: {lenses: Lens[]}) {
+  if (!lenses.length) return null;
+  return <svg aria-hidden="true" width="0" height="0" style={{position: 'absolute'}}>
+    <defs>
+      {lenses.some(lens => lens.material === 'clear') && <filter id={lightClearToneId} colorInterpolationFilters="sRGB">
+        <feComponentTransfer>
+          <feFuncR type="table" tableValues={lightClearToneCurve}/>
+          <feFuncG type="table" tableValues={lightClearToneCurve}/>
+          <feFuncB type="table" tableValues={lightClearToneCurve}/>
+        </feComponentTransfer>
+        <feColorMatrix type="matrix" values={lightClearMatrix}/>
+      </filter>}
+      {lenses.map(lens => <filter key={lens.id} id={lens.id} x="0" y="0" width={lens.width} height={lens.height}
+        filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+        <feImage href={lens.map} preserveAspectRatio="none" x="0" y="0" width={lens.width} height={lens.height} result="rim"/>
+        <feDisplacementMap in="SourceGraphic" in2="rim" scale={displacementScale} xChannelSelector="R" yChannelSelector="G"/>
+      </filter>)}
+    </defs>
+    <style>{`
+      @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+        ${lenses.map(lens => `
+          :is([${lensAttributes.sidebar}="${lens.id}"], [${lensAttributes.chat}="${lens.id}"]) {
+            --dsh-glass-filter: url(#${lens.id}) var(--dsh-glass-refraction-finish, blur(0.8px));
+          }
+        `).join('')}
+      }
+    `}</style>
   </svg>;
 }

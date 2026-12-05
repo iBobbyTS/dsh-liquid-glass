@@ -1,7 +1,8 @@
-import {lightClearToneId} from './glass-refraction';
+import {lensAttributes, lightClearToneId} from './glass-refraction';
 import type {Material} from './preferences';
 
 const nativeGlass = '[data-dsh-native-glass]';
+export type WebTarget = {selector: string; pane: keyof typeof lensAttributes; material: Material; hover: boolean};
 // Clear lets the wallpaper show through. Regular uses more of the theme fill to stabilize contrast behind text.
 const webMaterials = {
   clear: {opacity: '29%', compactOpacity: '21%', highlight: '30%', reflection: '11%', secondaryReflection: '5%', edge: '21%'},
@@ -39,6 +40,7 @@ export function glassTarget({selector, pane, scope, material = 'clear', tint, po
     // The desktop renderer resolves hover separately from target eligibility.
     native: {selector, pane, material, ...(scope ? {scope} : {}), ...(tint ? {tint} : {}),
       ...(portal ? {portal} : {}), ...(hover ? {hover} : {})},
+    web: nativeOnly ? null : {selector, pane, material, hover} satisfies WebTarget,
     webCss: nativeOnly ? '' : glassSurface(`:is(${activeSelector}):not(${nativeGlass})${nativeHover}`, material, compact, hover),
   };
 }
@@ -64,16 +66,14 @@ function glassSurface(surface: string, material: Material, compact = false, hove
   --dsh-glass-base-opacity: ${compact ? '73%' : '79%'};
 }
 ` : '';
-  const refractedBubble = `${surface}:where([data-dsh-bubble-lens])`;
-  const refractedClear = material === 'clear' && !compact ? `
-${refractedBubble} {
+  const clearPalette = material === 'clear' ? `
+${surface} {
   --dsh-glass-top-reflection: ${clearTopReflection(light, [0.64, 0.44, 0.16, 0.06, 0.01, 0])};
 }
-:where(body:not([data-ds-dark-theme])) ${refractedBubble} {
+:where(body:not([data-ds-dark-theme])) ${surface} {
   --dsh-glass-top-reflection: ${clearTopReflection(light, [0.71, 0.73, 0.23, 0.09, 0.02, 0])};
   --dsh-glass-base-fill: color-mix(in srgb, ${base}, ${light} 69%);
-  --dsh-glass-base-opacity: 31.5%;
-  --dsh-glass-refraction-finish: url(#${lightClearToneId});
+  --dsh-glass-base-opacity: ${compact ? tone.compactOpacity : '31.5%'};
   background:
     var(--dsh-glass-top-reflection),
     radial-gradient(ellipse 75% 12px at 72% bottom,
@@ -81,6 +81,9 @@ ${refractedBubble} {
     ${fill} !important;
   box-shadow: 0 0 0 0.65px color-mix(in srgb, var(--dsw-alias-label-primary, CanvasText) 11%, transparent),
     inset 0 0 0 1px color-mix(in srgb, ${light} 34%, transparent) !important;
+}
+:where(body:not([data-ds-dark-theme])) ${surface}:where([${lensAttributes.sidebar}], [${lensAttributes.chat}]) {
+  --dsh-glass-refraction-finish: url(#${lightClearToneId});
 }
 ` : '';
   const css = `
@@ -100,7 +103,7 @@ ${surface} {
     inset 0 0 0 1px color-mix(in srgb, ${light} ${tone.edge}, transparent) !important;
 }
 ${darkRegular}
-${refractedClear}
+${clearPalette}
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   ${surface} {${fallback}}
 }
