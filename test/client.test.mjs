@@ -54,7 +54,8 @@ test('Client pairs native targets with Web fallback and preserves independent ma
   const storage = {getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value)};
   const react = {
     ...React, useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
-    useState: () => [true, () => {}], useEffect: () => {},
+    useId: () => 'test-lens',
+    useState: () => [false, () => {}], useEffect: () => {},
   };
   function mount() {
     const components = new Map();
@@ -94,7 +95,40 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       assert.equal(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`), scope !== 'plugins');
     }
     assert.equal(bubble.props.selector, targets.at(-1).selector);
+    assert.equal(bubble.props.material, bubbleMaterial);
     assert.equal(materialSelect().props.value, bubbleMaterial);
+    const bubbleRule = `:is(${bubble.props.selector}):not([data-dsh-native-glass]) {`;
+    const bubbleStart = style.props.children.indexOf(bubbleRule);
+    assert.ok(bubbleStart >= 0);
+    const bubbleCss = style.props.children.slice(bubbleStart);
+    const opacity = Number(bubbleCss.match(/--dsh-glass-base-opacity: (\d+)%;/)[1]);
+    assert.ok(bubbleMaterial === 'clear' ? opacity < 50 : opacity > 50);
+    const darkOpacity = bubbleCss.match(/:where\(body\[data-ds-dark-theme\]\)[^{]+\{\s*--dsh-glass-base-opacity: (\d+)%;/);
+    if (bubbleMaterial === 'regular') assert.ok(Number(darkOpacity?.[1]) > opacity);
+    else assert.equal(darkOpacity, null);
+    const lightLensRule = bubbleCss.match(/:where\(body:not\(\[data-ds-dark-theme\]\)\)[^{]+:where\(\[data-dsh-bubble-lens\]\) \{[^}]*--dsh-glass-refraction-finish: url\(#([^)]*)\)/);
+    const {type: filters, props: filterProps} = bubble.type(bubble.props);
+    const lens = {id: 'test-lens', map: 'data:image/png;base64,', width: 32, height: 24};
+    const [defs] = filters({...filterProps, lenses: [lens]}).props.children.props.children;
+    const [toneFilter] = defs.props.children;
+    assert.equal(toneFilter ? toneFilter.props.id : null, lightLensRule?.[1] ?? null);
+    assert.equal(Boolean(toneFilter), bubbleMaterial === 'clear');
+    if (toneFilter) {
+      const [transfer, matrix] = toneFilter.props.children;
+      const [red, green, blue] = transfer.props.children;
+      const curve = red.props.tableValues.split(' ').map(Number);
+      assert.equal(green.props.tableValues, red.props.tableValues);
+      assert.equal(blue.props.tableValues, red.props.tableValues);
+      assert.equal(curve[0], 0);
+      assert.equal(curve.at(-1), 1);
+      assert.ok(curve.slice(1).every((value, index) => value > curve[index]));
+      const weights = matrix.props.values.split(' ').map(Number);
+      assert.equal(weights.length, 20);
+      for (const channel of [0, 5, 10]) {
+        assert.ok(weights[channel] + weights[channel + 1] + weights[channel + 2] + weights[channel + 4] >= 1);
+      }
+    }
+    assert.equal(settings().props.children[3].props.children, '当前使用 Web 玻璃。');
     assert.ok(bubble);
     assert.ok(sidebar());
   }

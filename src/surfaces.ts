@@ -109,7 +109,7 @@ ${updateButton} {
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
       ${sidebarStart}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):hover {
-        background-color: color-mix(in srgb, var(--dsh-glass-fill, var(--dsw-alias-bg-layer-1, Canvas)) var(--dsh-glass-opacity, 28%), rgb(255 255 255 / 6%)) !important;
+        background-color: color-mix(in srgb, var(--dsh-glass-fill, var(--dsh-glass-base-fill)) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), rgb(255 255 255 / 6%)) !important;
       }
     }
   }

@@ -1,10 +1,11 @@
 import React, {useEffect, useId, useState} from 'react';
 import {createDisplacementMap, RefractionFilters, supportsDesktopRefraction, type Lens} from './glass-refraction';
+import type {Material} from './preferences';
 
 const lensAttribute = 'data-dsh-bubble-lens';
 
-export function BubbleRefraction({selector}: {selector: string}) {
-  const id = `dsh-bubble-lens-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+export function BubbleRefraction({selector, material}: {selector: string; material: Material}) {
+  const id = `dsh-bubble-lens-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-${material}`;
   const [lenses, setLenses] = useState<Lens[]>([]);
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export function BubbleRefraction({selector}: {selector: string}) {
         const key = `${id}-${width}-${height}-${radius}`;
         let lens = next.get(key) ?? active.get(key);
         if (!lens) {
-          const map = createDisplacementMap(width, height, radius);
+          const map = createDisplacementMap(width, height, radius, material);
           if (!map) continue;
           lens = {id: key, map, width, height};
         }
@@ -101,7 +102,7 @@ export function BubbleRefraction({selector}: {selector: string}) {
       cancelAnimationFrame(frame);
       observed.forEach(bubble => bubble.removeAttribute(lensAttribute));
     };
-  }, [id, selector]);
+  }, [id, material, selector]);
 
-  return <RefractionFilters lenses={lenses} lensAttribute={lensAttribute} blur={2} opacity={48} reflection={14}/>;
+  return <RefractionFilters lenses={lenses} lensAttribute={lensAttribute} lightClear={material === 'clear'}/>;
 }

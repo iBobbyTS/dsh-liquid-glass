@@ -114,6 +114,14 @@ open "$DEV_APP"
 
 日常改动插件后重新运行 `pnpm build:runtime` 并重启开发版。改动原生桥接或 AppKit 绘制时，重新构建开发版 App。
 
+### Web 玻璃校准验收
+
+在同一台显示器、相同窗口焦点和底图下，截取 Apple Clear、Web Clear、Apple Regular、Web Regular。保留 HDR 原图，并将同一帧统一映射到 SDR，避免普通截图把超过 SDR 白位的高光压成一片白。
+
+- 按底图和材质记录 Web 相对原生的亮度、背景对比度和饱和度绝对差。亮度以 SDR 白位为 `1.0`，饱和度用 `100 × OKLCH C / L`，按相同坐标分别对浅紫区和暖高光区取样，避开文字和边框。
+- 圆角用横纵条纹分别估算二维位移，单列出现问题的角和直边；顶部高光按距上缘的距离比较亮度剖面、峰值和半高宽。局部问题单独验收。
+- 分别记录高光触及 SDR 白位的比例、高光区的亮度跨度（P90 减 P10）和文字对比度。校准高光曲线时保留 SDR 白端点，再复测局部亮度和色彩差值。目视对照用来选择下一轮参数，验收看采样数据。
+
 ## GitHub Actions
 
 [Official macOS DMG](../.github/workflows/official-dmg.yml) 每天在 Edmonton 时间 09:17 检查 DeepSeek 官网的 Apple Silicon DMG。它使用文件名、ETag 和大小识别安装包。新包通过验签、插件检查和重打包后，默认分支上的工作流会自动在 [GitHub Releases](https://github.com/iBobbyTS/dsh-liquid-glass/releases) 发布临时签名的测试 DMG、上游元数据和 SHA-256 校验值。已发布的安装包会跳过构建。若官网版本与 `desktop/upstream.json` 的已支持版本不同，本次运行会报告版本并等待适配。

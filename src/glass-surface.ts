@@ -1,6 +1,19 @@
+import {lightClearToneId} from './glass-refraction';
 import type {Material} from './preferences';
 
 const nativeGlass = '[data-dsh-native-glass]';
+// Clear lets the wallpaper show through. Regular uses more of the theme fill to stabilize contrast behind text.
+const webMaterials = {
+  clear: {opacity: '29%', compactOpacity: '21%', highlight: '30%', reflection: '11%', secondaryReflection: '5%', edge: '21%'},
+  regular: {opacity: '59%', compactOpacity: '53%', highlight: '10%', reflection: '9%', secondaryReflection: '4%', edge: '19%'},
+};
+const topReflectionStops = [0, 0.5, 1, 2.1, 4, 6];
+
+function clearTopReflection(light: string, strengths: number[]) {
+  const stops = strengths.map((strength, index) =>
+    `color-mix(in srgb, ${light} calc(var(--dsh-glass-reflection, 100%) * ${strength}), transparent) ${topReflectionStops[index]}px`);
+  return `linear-gradient(to bottom, ${stops.join(', ')})`;
+}
 
 export const nativeGlassCss = `
 ${nativeGlass} {
@@ -22,42 +35,72 @@ export function glassTarget({selector, pane, scope, material = 'clear', tint, po
 }) {
   const activeSelector = hover ? `:is(${selector}):hover` : selector;
   const nativeHover = hover ? `:not(:where([data-dsh-native-hover="${pane}"] *))` : '';
-  const webCss = glassSurface(`:is(${activeSelector}):not(${nativeGlass})${nativeHover}`, {compact});
   return {
     // The desktop renderer resolves hover separately from target eligibility.
     native: {selector, pane, material, ...(scope ? {scope} : {}), ...(tint ? {tint} : {}),
       ...(portal ? {portal} : {}), ...(hover ? {hover} : {})},
-    webCss: nativeOnly ? '' : hover ? `@media (hover: hover) {${webCss}}` : webCss,
+    webCss: nativeOnly ? '' : glassSurface(`:is(${activeSelector}):not(${nativeGlass})${nativeHover}`, material, compact, hover),
   };
 }
 
 // Important declarations in this layer take precedence over unlayered host and theme rules.
-function glassSurface(surface: string, {compact = false} = {}) {
+function glassSurface(surface: string, material: Material, compact = false, hover = false) {
   const blur = compact ? '6px' : '10px';
-  const opacity = compact ? '28%' : '56%';
-  const shadow = compact ? '0 1px 4px' : '0 4px 16px';
-  const fill = 'var(--dsh-glass-fill, var(--dsw-alias-bg-layer-1, Canvas))';
+  const tone = webMaterials[material];
+  const opacity = compact ? tone.compactOpacity : tone.opacity;
+  const shadow = `${compact ? '0 1px 4px' : '0 4px 16px'} rgb(24 20 32 / 15%)`;
+  const base = 'var(--dsw-alias-bg-layer-1, Canvas)';
   const light = 'var(--dsh-glass-light, white)';
+  const fill = 'color-mix(in srgb, var(--dsh-glass-fill, var(--dsh-glass-base-fill)) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), transparent)';
   const fallback = `
     background: var(--dsh-glass-fallback, var(--dsw-alias-bg-layer-1, Canvas)) !important;
     border-color: var(--dsh-glass-edge, var(--dsw-alias-border-l2, transparent)) !important;
     box-shadow: none !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;`;
-  return `
-${surface} {
+  // In the dark palette, extra fill keeps light text legible over bright wallpaper.
+  const darkRegular = material === 'regular' ? `
+:where(body[data-ds-dark-theme]) ${surface} {
+  --dsh-glass-base-opacity: ${compact ? '73%' : '79%'};
+}
+` : '';
+  const refractedBubble = `${surface}:where([data-dsh-bubble-lens])`;
+  const refractedClear = material === 'clear' && !compact ? `
+${refractedBubble} {
+  --dsh-glass-top-reflection: ${clearTopReflection(light, [0.64, 0.44, 0.16, 0.06, 0.01, 0])};
+}
+:where(body:not([data-ds-dark-theme])) ${refractedBubble} {
+  --dsh-glass-top-reflection: ${clearTopReflection(light, [0.71, 0.73, 0.23, 0.09, 0.02, 0])};
+  --dsh-glass-base-fill: color-mix(in srgb, ${base}, ${light} 69%);
+  --dsh-glass-base-opacity: 31.5%;
+  --dsh-glass-refraction-finish: url(#${lightClearToneId});
   background:
-    radial-gradient(ellipse 72px 22px at top left,
-      color-mix(in srgb, ${light} var(--dsh-glass-reflection, 12%), transparent), transparent),
+    var(--dsh-glass-top-reflection),
+    radial-gradient(ellipse 75% 12px at 72% bottom,
+      color-mix(in srgb, ${light} 11%, transparent), transparent),
+    ${fill} !important;
+  box-shadow: 0 0 0 0.65px color-mix(in srgb, var(--dsw-alias-label-primary, CanvasText) 11%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, ${light} 34%, transparent) !important;
+}
+` : '';
+  const css = `
+${surface} {
+  --dsh-glass-base-fill: color-mix(in srgb, ${base}, ${light} ${tone.highlight});
+  --dsh-glass-base-opacity: ${opacity};
+  background:
+    var(--dsh-glass-top-reflection, radial-gradient(ellipse 72px 22px at top left,
+      color-mix(in srgb, ${light} var(--dsh-glass-reflection, ${tone.reflection}), transparent), transparent)),
     radial-gradient(ellipse 60px 18px at bottom right,
-      color-mix(in srgb, ${light} 6%, transparent), transparent),
-    color-mix(in srgb, ${fill} var(--dsh-glass-opacity, ${opacity}), transparent) !important;
+      color-mix(in srgb, ${light} ${tone.secondaryReflection}, transparent), transparent),
+    ${fill} !important;
   border-color: transparent !important;
   -webkit-backdrop-filter: var(--dsh-glass-filter, blur(${blur})) !important;
   backdrop-filter: var(--dsh-glass-filter, blur(${blur})) !important;
-  box-shadow: ${shadow} rgb(24 20 32 / 15%),
-    inset 0 0 0 1px color-mix(in srgb, ${light} 14%, transparent) !important;
+  box-shadow: ${shadow},
+    inset 0 0 0 1px color-mix(in srgb, ${light} ${tone.edge}, transparent) !important;
 }
+${darkRegular}
+${refractedClear}
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   ${surface} {${fallback}}
 }
@@ -65,4 +108,5 @@ ${surface} {
   ${surface} {${fallback}}
 }
 `;
+  return hover ? `@media (hover: hover) {${css}}` : css;
 }

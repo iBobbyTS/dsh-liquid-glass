@@ -100,5 +100,5 @@ export function SidebarRefraction() {
     };
   }, [id]);
 
-  return <RefractionFilters marker={marker} lenses={lenses} lensAttribute={lensAttribute} blur={1} opacity={17} reflection={19}/>;
+  return <RefractionFilters marker={marker} lenses={lenses} lensAttribute={lensAttribute}/>;
 }

@@ -49,7 +49,7 @@ export function apply(ctx: ClientContext) {
       <style data-dsh-liquid-glass="" data-dsh-plugin-tabs="" data-dsh-native-targets={JSON.stringify(nativeTargets)}>
         {`:root { --dsh-glass-native-material: ${bubbleMaterial}; }\n` + css}
       </style>
-      <BubbleRefraction selector={userBubble}/>
+      <BubbleRefraction selector={userBubble} material={bubbleMaterial}/>
     </>;
   }
 
@@ -73,13 +73,14 @@ export function apply(ctx: ClientContext) {
         <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)}/>{' '}
         启用 Liquid Glass
       </label>
-      {enabled && (native ? <label>
-        用户气泡玻璃（原生）{' '}
+      {enabled && <label>
+        用户气泡玻璃{' '}
         <select value={bubbleMaterial} onChange={event => setBubbleMaterial(event.target.value === 'regular' ? 'regular' : 'clear')}>
           <option value="clear">Clear（通透）</option>
           <option value="regular">Regular（标准）</option>
         </select>
-      </label> : <p>当前使用 Web 玻璃。</p>)}
+      </label>}
+      {enabled && !native && <p>当前使用 Web 玻璃。</p>}
     </section>;
   }
 
