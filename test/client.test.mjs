@@ -103,9 +103,8 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.ok(bubbleStart >= 0);
     const bubbleCss = style.props.children.slice(bubbleStart);
     const opacity = Number(bubbleCss.match(/--dsh-glass-base-opacity: (\d+)%;/)[1]);
-    assert.ok(bubbleMaterial === 'clear' ? opacity < 50 : opacity > 50);
     const bubbleRules = bubbleCss.split('\n}\n').filter(rule => rule.includes(bubbleSelector)).join('\n}\n') + '\n}';
-    const darkOpacity = bubbleRules.match(/:where\(body\[data-ds-dark-theme\]\)[^{]+\{\s*--dsh-glass-base-opacity: (\d+)%;/);
+    const darkOpacity = bubbleRules.match(/:where\(body\[data-ds-dark-theme\]\)[^{]+\{[^}]*--dsh-glass-base-opacity: (\d+)%;/);
     if (bubbleMaterial === 'regular') assert.ok(Number(darkOpacity?.[1]) > opacity);
     else assert.equal(darkOpacity, null);
     const lightLensRule = bubbleRules.match(/:where\(body:not\(\[data-ds-dark-theme\]\)\)[^{]+:where\(\[data-dsh-sidebar-lens\], \[data-dsh-bubble-lens\]\) \{[^}]*--dsh-glass-refraction-finish: url\(#([^)]*)\)/);
@@ -131,12 +130,13 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       }
     }
     assert.equal(settings().props.children[3].props.children, '当前使用 Web 玻璃。');
+    return opacity;
   }
 
-  checkEnabled('regular');
+  const regularOpacity = checkEnabled('regular');
   materialSelect().props.onChange({target: {value: 'clear'}});
   assert.equal(stored.get('dsh-liquid-glass-material-v1'), 'clear');
-  checkEnabled('clear');
+  assert.ok(regularOpacity > checkEnabled('clear'));
   materialSelect().props.onChange({target: {value: 'regular'}});
   checkbox(settings).props.onChange({target: {checked: false}});
   assert.equal(checkbox(settings).props.checked, false);

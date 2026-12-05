@@ -13,7 +13,7 @@ const webMaterials = {
     lightEdge: {top: [0.95, 0.75, 0.50, 0.22, 0.04, 0], bottom: [0.96, 0.78, 0.52, 0.21, 0.04, 0]},
   },
   regular: {
-    opacity: '59%', compactOpacity: '53%', highlight: '10%', sideRim: '4%',
+    opacity: '44%', compactOpacity: '42%', highlight: '18%', sideRim: '4%',
     edge: {top: [0.52, 0.31, 0.11, 0.04, 0.01, 0], bottom: [0.57, 0.36, 0.13, 0.04, 0.01, 0]},
     lightEdge: {top: [0.76, 0.53, 0.29, 0.13, 0.03, 0], bottom: [0.74, 0.50, 0.28, 0.12, 0.03, 0]},
   },
@@ -94,10 +94,17 @@ function glassSurface(surface: string, pane: WebTarget['pane'], material: Materi
     box-shadow: none !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;`;
-  // In the dark palette, extra fill keeps light text legible over bright wallpaper.
-  const darkRegular = material === 'regular' ? `
+  // Keep the wallpaper's color visible through Regular. Match the brighter
+  // AppKit material in light mode while limiting bright backdrops in dark mode.
+  const regularTone = material === 'regular' ? `
+${surface} {
+  --dsh-glass-backdrop-tone: brightness(1.09) saturate(1.4);
+  --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);
+}
 :where(body[data-ds-dark-theme]) ${surface} {
-  --dsh-glass-base-opacity: ${compact ? '73%' : '79%'};
+  --dsh-glass-base-fill: color-mix(in srgb, ${base}, ${light} 25%);
+  --dsh-glass-base-opacity: ${compact ? '44%' : '46%'};
+  --dsh-glass-backdrop-tone: saturate(1.45);
 }
 ` : '';
   const lightPalette = `
@@ -146,7 +153,7 @@ ${surface} {
   box-shadow: ${shadow},
     ${rim} color-mix(in srgb, ${light} ${tone.sideRim}, transparent) !important;
 }
-${darkRegular}
+${regularTone}
 ${lightPalette}
 ${lightClearLens}
 ${darkSidebarClear}
