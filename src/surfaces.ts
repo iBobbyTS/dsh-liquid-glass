@@ -27,6 +27,7 @@ const activeSidebarControl = `${sidebarControls}:is([aria-current="page"], [aria
 const activeSidebarFooter = `${sidebarFooter}:is([aria-current="page"], [aria-expanded="true"])`;
 const pluginToolbar = '[data-plugin-bar]:not([data-measuring]) [data-plugin-toolbar]:not([hidden])';
 const refreshPlugins = `${pluginToolbar} > button[aria-busy="false"]:not(:disabled)`;
+const morePlugins = '[data-plugin-group="extensions"] button[class$="_groupMore"]:not(:disabled, [aria-disabled="true"])';
 const addPluginGroup = `${pluginToolbar} > [role="group"][class$="_addGroup"]`;
 const addPlugin = `${addPluginGroup}:not(:has(button:disabled))`;
 const addPluginFace = `${addPlugin}[data-dsh-native-glass] button:is([class*="_addPrimary"], [class*="_addMore"])`;
@@ -44,7 +45,8 @@ const clearTargets = [
   glassTarget({selector: `${turnAction}, ${feedbackAction}, ${turnUsage}, ${heroControl}, ${headerControl}`, pane: 'chat', compact: true, hover: true}),
   glassTarget({selector: addPlugin, pane: 'chat', scope: 'plugins', material: 'regular',
     tint: '--dsw-alias-button-primary-fill', nativeOnly: true}),
-  glassTarget({selector: refreshPlugins, pane: 'chat', scope: 'plugins', material: 'regular', hover: true, nativeOnly: true}),
+  glassTarget({selector: `${refreshPlugins}, ${morePlugins}`, pane: 'chat', scope: 'plugins',
+    material: 'regular', hover: true, nativeOnly: true}),
   glassTarget({selector: addPluginMenu, pane: 'chat', scope: 'plugins', material: 'regular', portal: 'menu',
     tint: '--dsw-menu-surface-fill', nativeOnly: true}),
   glassTarget({selector: `${pluginCards}:not([data-plugin-highlight])`, pane: 'chat', scope: 'plugins',

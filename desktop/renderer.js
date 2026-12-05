@@ -9,7 +9,9 @@
   const pluginBarSelector = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]):has([data-plugin-toolbar]:not([hidden]))';
   const pluginPanelSelector = '[data-plugin-panel]:has([data-plugin-body])';
   const stickyPluginHeaderSelector = '[data-plugin-bar][data-natural] > header[data-window-drag]';
-  const toolbarClipAttribute = 'data-dsh-native-toolbar-clip';
+  const pinnedPluginListAttribute = 'data-dsh-pinned-plugin-list';
+  const pinnedPluginBody = `[data-plugin-body][${pinnedPluginListAttribute}]`;
+  const pinnedPluginBar = `${pinnedPluginBody} > [data-plugin-bar][data-natural]`;
   const menuBackingAttribute = 'data-dsh-native-menu-backing';
   const menuCutoutAttribute = 'data-dsh-native-menu-cutout';
   const centerSelector = '[class$="_centerCol"]';
@@ -21,7 +23,7 @@
   const effectAttributes = new Set([
     'data-dsh-native-glass', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
     'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeHoverAttribute, nativeTabsAttribute,
-    menuBackingAttribute, menuCutoutAttribute, toolbarClipAttribute,
+    menuBackingAttribute, menuCutoutAttribute, pinnedPluginListAttribute,
   ]);
   let targetSource = null;
   let targets = [];
@@ -40,10 +42,30 @@
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
     [data-dsh-native-wallpaper="chat"]::before,
     [data-dsh-native-wallpaper="plugins"]:not([data-scrolled])::before,
-    [data-dsh-native-wallpaper="plugins"][data-scrolled]:has([data-plugin-toolbar] [data-dsh-native-glass])::before,
     [data-dsh-native-wallpaper="chat"]::after { opacity: 0 !important; }
-    [data-dsh-native-wallpaper="plugins"][data-scrolled]:has([data-plugin-toolbar] [data-dsh-native-glass])
-      ~ [${toolbarClipAttribute}] { clip-path: inset(attr(${toolbarClipAttribute} px) 0 0); }
+    [data-plugin-panel]:has(> ${pinnedPluginBody}) { position: relative; }
+    [data-plugin-panel] > ${pinnedPluginBody} {
+      position: static;
+      /* DSH includes 8px of breathing room in its compact header scroll padding. */
+      --dsh-plugin-compact-height: calc(var(--plugin-header-scroll-padding) - 8px);
+      margin-top: var(--dsh-plugin-compact-height);
+      scroll-padding-top: 8px;
+    }
+    ${pinnedPluginBody}::before {
+      content: '';
+      flex: none;
+      height: max(0px, calc(var(--dsh-plugin-rest-height) - var(--dsh-plugin-compact-height)));
+    }
+    ${pinnedPluginBar} {
+      /* The positioned panel owns the header. Only the list is clipped by the scroller. */
+      position: absolute;
+      inset: 0 0 auto;
+      width: 100%;
+      margin-inline: 0;
+    }
+    ${pinnedPluginBar}[data-dsh-native-wallpaper="plugins"][data-scrolled]:has([data-plugin-toolbar] [data-dsh-native-glass])::before {
+      opacity: 0 !important;
+    }
     body [data-dsh-native-glass] {
       /* Place the tint above the native material and below DOM content. */
       background: rgb(0 0 0 / 12%) !important;
@@ -84,12 +106,44 @@
   let pointerUpdateQueued = false;
   let nativeTabs = null;
   let nativeMenu = null;
-  let toolbarClipped = new Set();
   let tabsKey = 0;
   let resolutionQuery;
   let observedPixelRatio;
   const resize = new ResizeObserver(schedule);
   resize.observe(document.body);
+  let pinnedBar;
+  let pinnedBody;
+  function updatePluginListInset() {
+    if (!pinnedBar) return;
+    const styles = getComputedStyle(pinnedBar);
+    const restHeight = parseFloat(styles.getPropertyValue('--plugin-header-rest-height'));
+    const compactHeight = parseFloat(styles.getPropertyValue('--plugin-header-compact-height'));
+    if (!(compactHeight > 0 && restHeight >= compactHeight)) return;
+    const height = `${restHeight}px`;
+    if (pinnedBody.style.getPropertyValue('--dsh-plugin-rest-height') !== height) {
+      pinnedBody.style.setProperty('--dsh-plugin-rest-height', height);
+    }
+    if (!pinnedBody.hasAttribute(pinnedPluginListAttribute)) pinnedBody.setAttribute(pinnedPluginListAttribute, '');
+  }
+  const pluginBarResize = new ResizeObserver(updatePluginListInset);
+
+  function syncPluginListInset() {
+    const bar = enabled && targets.some(rule => rule.scope === 'plugins')
+      ? document.querySelector('[data-plugin-panel] > [data-plugin-body] > [data-plugin-bar][data-natural]')
+      : null;
+    if (bar === pinnedBar) return;
+    if (pinnedBar) {
+      pluginBarResize.unobserve(pinnedBar);
+      pinnedBody.removeAttribute(pinnedPluginListAttribute);
+      pinnedBody.style.removeProperty('--dsh-plugin-rest-height');
+    }
+    pinnedBar = bar;
+    pinnedBody = bar?.parentElement;
+    if (pinnedBar) {
+      updatePluginListInset();
+      pluginBarResize.observe(pinnedBar);
+    }
+  }
 
   function shouldUseNative() {
     return enabled && targets.length > 0 && focused && !accessibility.matches && document.visibilityState === 'visible';
@@ -295,7 +349,9 @@
     const css = getComputedStyle(element);
     if (css.visibility !== 'visible' || Number(css.opacity) === 0) return;
     let left = 0, top = Math.max(0, clipTop), right = innerWidth, bottom = Math.min(innerHeight, clipBottom);
+    const headerScroller = element.closest(pinnedPluginBar)?.parentElement;
     for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      if (parent === headerScroller) continue;
       const css = getComputedStyle(parent);
       const clipX = /hidden|clip|auto|scroll/.test(css.overflowX);
       const clipY = /hidden|clip|auto|scroll/.test(css.overflowY);
@@ -412,27 +468,6 @@
       if (panel) roots.set('plugins', panel);
     }
     return roots;
-  }
-
-  function clipPluginList(bar, stickyBottom) {
-    const next = new Map();
-    if (bar && stickyBottom > 0) {
-      for (const child of bar.parentElement.children) {
-        if (child.hasAttribute('data-plugin-bar')) continue;
-        const bounds = child.getBoundingClientRect();
-        const clip = Math.min(bounds.height, stickyBottom - bounds.top);
-        if (clip > 0) next.set(child, String(clip));
-      }
-    }
-    // AppKit sits behind Chromium. Clip out scrolling content before making
-    // the header fill transparent over the acknowledged native toolbar.
-    for (const element of toolbarClipped) {
-      if (!next.has(element)) element.removeAttribute(toolbarClipAttribute);
-    }
-    for (const [element, clip] of next) {
-      if (element.getAttribute(toolbarClipAttribute) !== clip) element.setAttribute(toolbarClipAttribute, clip);
-    }
-    toolbarClipped = new Set(next.keys());
   }
 
   // Resolution can change when moving between displays without resizing the sidebar.
@@ -561,7 +596,6 @@
     const pluginBar = pluginPanel?.querySelector(pluginBarSelector);
     const stickyHeader = pluginPanel?.querySelector(stickyPluginHeaderSelector)?.getBoundingClientRect();
     const stickyBottom = pluginBar?.parentElement.scrollTop > 0 ? stickyHeader?.bottom ?? 0 : 0;
-    clipPluginList(pluginBar, stickyBottom);
     const hovered = roots.has('chat') || header || pluginPanel ? hoveredElements() : [];
     const entries = new Map();
     const activeChatRules = new Set();
@@ -744,6 +778,7 @@
   void Promise.all([bridge.available(), bridge.focused()]).then(([available, initialFocus]) => {
     enabled = available;
     if (focusVersion === initialFocusVersion) focused = initialFocus;
+    syncPluginListInset();
     schedule();
   }).catch(() => {});
   accessibility.addEventListener('change', presentationChanged);
@@ -799,11 +834,13 @@
       refreshChatMembers = true;
       targetSource = next;
       targets = parseTargets(next);
+      syncPluginListInset();
       presentationChanged();
       return;
     }
     const relevant = records.filter(record => !effectAttributes.has(record.attributeName));
     if (!targets.length || !relevant.length) return;
+    if (relevant.some(record => record.type === 'childList' || record.attributeName === 'data-natural')) syncPluginListInset();
     const sidebar = document.querySelector(paneSelectors.sidebar);
     if (sidebar && relevant.every(record => sidebar.contains(record.target))) {
       queueUpdate();

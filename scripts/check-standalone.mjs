@@ -161,7 +161,73 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   await poll(() => evaluate("!marked() && !glass() && calls.includes('clear')"), 'Disable did not release backdrop', chromium);
   await checkChatWindow(evaluate, chromium);
   await checkInteractiveSurfaces(cdp, evaluate, chromium);
-  await checkPluginTabs(evaluate, chromium);
+  await checkPluginTabs(cdp, evaluate, chromium);
+  await checkStickyPluginList(cdp, evaluate, chromium);
+}
+
+async function checkStickyPluginList(cdp, evaluate, chromium) {
+  await evaluate(`
+    document.body.innerHTML = \`
+      <style>
+        #sticky-panel { display: flex; flex-direction: column; height: 220px; }
+        #sticky-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; --plugin-header-scroll-padding: 60px; }
+        [data-plugin-bar][data-natural] { position: sticky; top: 0; z-index: 2; flex: none; height: 68px; pointer-events: none;
+          --plugin-header-rest-height: 68px; --plugin-header-compact-height: 52px; }
+        #sticky-bar::before { content: ''; position: absolute; inset: 0 0 auto; height: 52px; background: black; }
+        #sticky-bar header { height: 52px; }
+        #sticky-toolbar { position: absolute; right: 0; top: 0; pointer-events: auto; --dsw-alias-button-primary-fill: pink; }
+        #sticky-list { flex: none; height: 440px; background: purple; }
+      </style>
+      <div class="test_centerCol"><main id="sticky-panel" data-plugin-panel><div id="sticky-body" data-plugin-body>
+        <div id="sticky-bar" data-plugin-bar data-natural data-scrolled>
+          <header data-window-drag><div id="sticky-toolbar" data-plugin-toolbar>
+            <div role="group" class="test_addGroup"><button>Add plugin</button></div>
+          </div></header>
+        </div>
+        <section id="sticky-list">Plugin list</section>
+      </div></main></div>\`;
+    const stickyBody = document.querySelector('#sticky-body');
+    const stickyBar = document.querySelector('#sticky-bar');
+    const stickyList = document.querySelector('#sticky-list');
+    const toolbarTransparent = () => getComputedStyle(stickyBar, '::before').opacity === '0';
+    const listOccluded = () => {
+      const {left, top} = stickyBar.getBoundingClientRect();
+      return document.elementFromPoint(left + 20, top + 40) !== stickyList &&
+        document.elementFromPoint(left + 20, top + 60) === stickyList;
+    };
+    stickyBody.scrollTop = 30;
+    focus(true);
+  `);
+  await poll(() => evaluate('toolbarTransparent() && listOccluded()'), 'Missing the native sticky toolbar or its list clip', chromium);
+  assert.ok(await evaluate(`stickyBody.getBoundingClientRect().top === stickyBar.getBoundingClientRect().top + 52 &&
+    getComputedStyle(stickyList).clipPath === 'none'`), 'The scrollport itself must clip the list under the pinned toolbar');
+  const {x, y} = await evaluate(`(() => {
+    const {left, top} = stickyBody.getBoundingClientRect();
+    return {x: left + 100, y: top + 130};
+  })()`);
+  await evaluate(`
+    const requestFrame = window.requestAnimationFrame;
+    const heldFrames = [];
+    window.requestAnimationFrame = callback => requestFrame.call(window, () => heldFrames.push(callback));
+  `);
+  try {
+    for (const [deltaY, offset] of [[110, 140], [60, 200], [-125, 75]]) {
+      await cdp.call('Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: 0, deltaY});
+      await poll(() => evaluate(`stickyBody.scrollTop === ${offset} && heldFrames.length > 0`),
+        'Wheel input did not reach the scroller while bridge updates were held', chromium);
+      assert.ok(await evaluate('toolbarTransparent() && listOccluded()'),
+        'List text must stay below the native sticky header before bridge geometry updates');
+    }
+  } finally {
+    await evaluate(`window.requestAnimationFrame = requestFrame;
+      for (const callback of heldFrames) requestAnimationFrame(callback);`);
+  }
+  await evaluate('focus(false)');
+  await poll(() => evaluate('!toolbarTransparent() && listOccluded()'),
+    'The stock sticky header and list must return on blur', chromium);
+  await evaluate('stickyBar.remove()');
+  await poll(() => evaluate('!stickyBody.hasAttribute("data-dsh-pinned-plugin-list")'),
+    'Removing the toolbar must restore the full scrollport for detail pages', chromium);
 }
 
 async function checkChatWindow(evaluate, chromium) {
@@ -361,14 +427,15 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   console.log('Verified native Clear target states, hover and Web handoff in both panes.');
 }
 
-async function checkPluginTabs(evaluate, chromium) {
+async function checkPluginTabs(cdp, evaluate, chromium) {
   await evaluate(`
-    document.body.innerHTML = '<section data-plugin-panel><div data-plugin-body style="height:120px;overflow:auto">' +
+    document.body.innerHTML = '<div class="test_centerCol"><section data-plugin-panel><div data-plugin-body style="height:120px;overflow:auto">' +
       '<div data-plugin-bar><div data-plugin-header-part="tabs">' +
       '<div role="tablist" style="display:flex;width:244px;padding:2px;border-radius:10px;background:rgb(60,46,76)">' +
       '<span aria-hidden="true" style="border-radius:8px;background:rgb(50,50,53)"></span>' +
       '<button role="tab" aria-selected="true">已安装</button><button role="tab" aria-selected="false">发现</button>' +
-      '</div></div></div><div style="height:300px"></div></div></section>';
+      '</div></div></div><section data-plugin-group="extensions" style="height:300px;padding-top:40px">' +
+      '<button class="test_groupMore">更多</button></section></div></section></div>';
     style.dataset.dshPluginTabs = '';
     const pluginTrack = document.querySelector('[data-plugin-panel] [role=tablist]');
     const pluginBody = document.querySelector('[data-plugin-body]');
@@ -403,6 +470,19 @@ async function checkPluginTabs(evaluate, chromium) {
   await evaluate('pluginBody.scrollTop = 30');
   await poll(() => evaluate('stockTrack() && nativePluginTabs === null'), 'Scrolling must restore the sticky DSH control', chromium);
   console.log('Verified AppKit tab selection contract and stock DSH fallback.');
+
+  const more = "document.querySelector('.test_groupMore')";
+  const nativeMore = `${more}.hasAttribute('data-dsh-native-glass')`;
+  assert.equal(await evaluate(nativeMore), false, 'The idle More button must use DSH styling');
+  const {x, y} = await evaluate(`(() => {
+    const rect = ${more}.getBoundingClientRect();
+    return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+  })()`);
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  await poll(() => evaluate(nativeMore), 'Missing native hover glass on the scrolled More button', chromium);
+  await evaluate('focus(false)');
+  await poll(() => evaluate(`!${nativeMore} && getComputedStyle(${more}).backgroundImage === 'none'`),
+    'More must fall back to DSH styling on blur', chromium);
 }
 
 export async function checkStandalone(scratch, archive, manifest) {
