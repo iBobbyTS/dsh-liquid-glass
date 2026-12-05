@@ -21,7 +21,7 @@
 @end
 
 @interface PilotUnderlay : NSView
-@property NSMutableDictionary<NSString *, NSImageView *> *images;
+@property NSMutableDictionary<NSString *, NSView *> *images;
 @property NSMutableDictionary<NSString *, NSView *> *regions;
 @property NSMutableDictionary<NSString *, PilotClipView *> *clips;
 @property id sidebarHandoffContents;
@@ -348,23 +348,37 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
         }
         layer.frame = root.bounds;
 
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         NSMutableSet *keptImages = [NSMutableSet set];
         NSRect sidebarFrame = NSZeroRect;
         for (NSUInteger index = 0; index < panes.count; index++) {
             NSDictionary *pane = panes[index];
             NSString *key = pane[@"id"];
-            NSImageView *imageView = layer.images[key];
+            BOOL chatWallpaper = [key isEqualToString:@"chat"];
+            NSView *imageView = layer.images[key];
             if (!imageView) {
-                imageView = [[NSImageView alloc] initWithFrame:Frame(pane)];
-                imageView.imageScaling = NSImageScaleAxesIndependently;
+                if (chatWallpaper) {
+                    imageView = [[NSView alloc] initWithFrame:Frame(pane)];
+                    imageView.wantsLayer = YES;
+                    imageView.layer.masksToBounds = YES;
+                    imageView.layer.contentsGravity = kCAGravityResizeAspectFill;
+                } else {
+                    NSImageView *fill = [[NSImageView alloc] initWithFrame:Frame(pane)];
+                    fill.imageScaling = NSImageScaleAxesIndependently;
+                    imageView = fill;
+                }
                 layer.images[key] = imageView;
-                NSImageView *previous = index > 0 ? layer.images[panes[index - 1][@"id"]] : nil;
+                NSView *previous = index > 0 ? layer.images[panes[index - 1][@"id"]] : nil;
                 if (previous) [layer addSubview:imageView positioned:NSWindowAbove relativeTo:previous];
                 else [layer addSubview:imageView positioned:NSWindowBelow relativeTo:nil];
             }
-            imageView.frame = Frame(pane);
+            if (!NSEqualRects(imageView.frame, Frame(pane))) imageView.frame = Frame(pane);
             NSImage *decoded = DecodeImage(env, args[2], (uint32_t)index);
-            if (decoded) imageView.image = decoded;
+            if (decoded) {
+                if (chatWallpaper) imageView.layer.contents = (__bridge id)[decoded CGImageForProposedRect:NULL context:nil hints:nil];
+                else ((NSImageView *)imageView).image = decoded;
+            }
             if ([key isEqualToString:@"sidebar"]) {
                 sidebarFrame = imageView.frame;
                 if ([pane[@"replaceHandoff"] boolValue]) {
@@ -372,13 +386,14 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                     layer.sidebarHandoffContents = (__bridge id)[handoff CGImageForProposedRect:NULL context:nil hints:nil];
                 }
             }
-            if (!imageView.image) return JsBoolean(env, NO);
+            if (chatWallpaper ? !imageView.layer.contents : !((NSImageView *)imageView).image) {
+                [CATransaction commit];
+                return JsBoolean(env, NO);
+            }
             [keptImages addObject:key];
         }
 
         if (NSIsEmptyRect(sidebarFrame)) layer.sidebarHandoffContents = nil;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
         NSMutableSet *keptRegions = [NSMutableSet set];
         NSAppearance *light = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
         NSAppearance *dark = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];

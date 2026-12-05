@@ -91,7 +91,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   const html = `<style data-dsh-liquid-glass></style>
     <div class="test_frame"><aside class="test_sidebarCol" style="height:80px">
       <button class="test_newSession" aria-label="New session"><span class="test_newSessionLabel">New session</span></button></aside>
-      <div class="warm_centerCol" style="--dsw-alias-bg-base:#232034"><section>
+      <div class="warm_centerCol" style="--dsw-alias-bg-base:#232034;width:360px;transition:width 200ms linear"><section>
         <div id="warm-chat" data-conversation-region="chat" data-content-phase="active" style="height:80px"></div>
       </section></div></div>`;
   await cdp.call('Page.navigate', {url: 'data:text/html,' + encodeURIComponent(html)});
@@ -121,6 +121,10 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     ctx.fillRect(60, 0, 60, 80);
     sidebar.style.setProperty('--dsh-glass-sidebar-picture', 'url("' + wallpaper.toDataURL() + '")');
     sidebar.style.setProperty('background', 'var(--dsh-glass-sidebar-picture) center / cover');
+    const warmChat = document.querySelector('#warm-chat');
+    const chatStyle = document.createElement('style');
+    chatStyle.textContent = '#warm-chat::before{content:"";background:url("' + wallpaper.toDataURL() + '") center / cover}';
+    document.head.append(chatStyle);
     const webWallpaper = () => ['data:image/png', 'blob:'].some(source => getComputedStyle(sidebar).backgroundImage.includes(source));
     const webSamplesWallpaper = () => webWallpaper() && getComputedStyle(button).backdropFilter !== 'none';
     const marked = () => sidebar.hasAttribute('data-dsh-native-wallpaper');
@@ -132,6 +136,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     };
     let nativePanes = [];
     const sidebarUploads = [];
+    const chatWidths = [];
     let paintTurn = 0;
     const handoffs = [];
     const tick = () => { paintTurn++; requestAnimationFrame(tick); };
@@ -158,6 +163,8 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       },
       updateGeometry: (frames, panes) => {
         nativePanes = panes.map(pane => pane.id);
+        const chatPane = panes.find(pane => pane.id === 'chat');
+        if (chatPane) chatWidths.push(chatPane.w);
         calls.push(panes.length ? 'geometry' : 'clear');
         handoffs.push([frames.length ? 'install' : 'remove', paintTurn]);
         return {ok:true, ids:frames.map(f => f.id)};
@@ -177,6 +184,16 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     'The sidebar must never suppress Web wallpaper while its primary control is still waiting for glass');
   assert.equal(await evaluate('webGlass() || webWallpaper()'), false, 'The Web button and wallpaper must yield to AppKit');
   assert.deepEqual(await evaluate('sidebarUploads'), [true], 'The dark themed sidebar must stage its transition bitmap with the wallpaper');
+  await evaluate(`
+    calls.length = 0;
+    chatWidths.length = 0;
+    warmChat.closest('.warm_centerCol').style.width = '140px';
+  `);
+  await poll(() => evaluate('chatWidths.at(-1) === 140'), 'Native chat backdrop did not follow the final width', chromium);
+  assert.ok(await evaluate('chatWidths.some(width => width > 140 && width < 360)'),
+    'Native chat backdrop must follow intermediate layout widths');
+  assert.ok(await evaluate("!calls.includes('upload') && warmChat.dataset.dshNativeWallpaper === 'chat'"),
+    'Changing the chat width must retain the native wallpaper without re-encoding it');
   await evaluate(`
     calls.length = 0;
     handoffs.length = 0;

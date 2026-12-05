@@ -116,6 +116,14 @@
   let observedPixelRatio;
   const resize = new ResizeObserver(schedule);
   resize.observe(document.body);
+  const chatResize = new ResizeObserver(() => {
+    // The new chat bounds are available now. Waiting for another animation
+    // frame would let Chromium expose the old AppKit edge during a drag.
+    chatGeometry = new WeakMap();
+    if (frame) cancelAnimationFrame(frame);
+    void update();
+  });
+  let observedChat;
   let pinnedBar;
   let pinnedBody;
   function updatePluginListInset() {
@@ -492,7 +500,9 @@
       const w = Math.min(innerWidth, bounds.right) - x, h = Math.min(innerHeight, bounds.bottom) - y;
       if (w < 1 || h < 1) return;
       const scale = id === 'sidebar' ? window.devicePixelRatio : 1;
-      const pixelWidth = image ? Math.max(1, Math.round(w * scale)) : 1;
+      // Chat uses a reusable cover image. Its crop follows the pane geometry
+      // when a sidebar changes width, without encoding a new PNG per frame.
+      const pixelWidth = image ? Math.max(1, Math.round(id === 'chat' ? innerWidth : w * scale)) : 1;
       const pixelHeight = image ? Math.max(1, Math.round(h * scale)) : 1;
       const key = JSON.stringify([pixelWidth, pixelHeight, fill, image, tint, filter, handoff]);
       specs.push({id, x, y, w, h, key, pixelWidth, pixelHeight, fill, image, tint, filter, handoff});
@@ -587,20 +597,27 @@
   async function paint(spec) {
     const cached = wallpaperCache.get(spec.id);
     if (cached?.key === spec.key) return cached;
+    let source;
+    if (spec.image) {
+      source = new Image();
+      source.src = spec.image;
+      await source.decode();
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = spec.pixelWidth;
     canvas.height = spec.pixelHeight;
+    // At this height only the middle of a wide source can ever be visible.
+    // Keep all of its height so AppKit can cover narrower and wider panes alike.
+    canvas.width = spec.id === 'chat' && source
+      ? Math.min(spec.pixelWidth, Math.max(1, Math.round(canvas.height * source.naturalWidth / source.naturalHeight)))
+      : spec.pixelWidth;
     const ctx = canvas.getContext('2d', {alpha:false});
     ctx.fillStyle = spec.fill;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (spec.image) {
-      const image = new Image();
-      image.src = spec.image;
-      await image.decode();
-      const scale = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
-      const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+    if (source) {
+      const scale = Math.max(canvas.width / source.naturalWidth, canvas.height / source.naturalHeight);
+      const width = source.naturalWidth * scale, height = source.naturalHeight * scale;
       ctx.filter = spec.filter || 'none';
-      ctx.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+      ctx.drawImage(source, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
       ctx.filter = 'none';
     }
     if (spec.tint) {
@@ -652,6 +669,12 @@
     if (pending) { dirty = true; return; }
     if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size && !chatWindows.size) return;
     const roots = findPanes(allowNative);
+    const chat = roots.get('chat');
+    if (chat !== observedChat) {
+      chatResize.disconnect();
+      if (chat) chatResize.observe(chat);
+      observedChat = chat;
+    }
     const header = roots.get('center');
     const pluginPanel = roots.get('plugins');
     const pluginBar = pluginPanel?.querySelector(pluginBarSelector);
